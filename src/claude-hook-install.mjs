@@ -19,7 +19,7 @@ async function replaceJson(path,value) {
   await rename(temp,path);
 }
 export function validateLifecycleRoots(value) {
-  if(value?.version!==1 || !Array.isArray(value.roots) || value.roots.length>20
+  if(value?.version!==1 || !Array.isArray(value.roots)
     || !value.roots.every(root=>typeof root==='string'&&isAbsolute(root))) throw new Error('Invalid lifecycle registry');
   return [...new Set(value.roots.map(root=>resolve(root)))];
 }

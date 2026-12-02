@@ -1,31 +1,38 @@
-import { powershell, execFileAsync } from '../runtime.mjs';
+import { homedir } from 'node:os';
+import { callAntigravitySidecar } from '../antigravity-sidecar.mjs';
+import { readAntigravityTranscript } from '../antigravity-transcript.mjs';
+import { AGENTS, KINDS, isExternalAddress } from '../protocol.mjs';
+import { handOffPrompt } from '../large-body.mjs';
 function discoveryError(code, message) {
   return Object.assign(new Error(message), { code,
     delivery: { submitted: false, phase: 'preflight', retryable: false } });
 }
-export async function discoverAntigravity({ timeoutMs = 15000 } = {}) {
+export async function discoverAntigravity({ home, timeoutMs = 15000, sidecar = callAntigravitySidecar } = {}) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60000) throw new Error('Invalid Antigravity discovery timeout');
-  const deadline=Date.now()+timeoutMs;
-  const raw=await powershell("$p=Get-CimInstance Win32_Process | Where-Object {$_.Name -eq 'language_server.exe' -and $_.ExecutablePath -like '*antigravity*'}; @($p | ForEach-Object { $q=$_; [pscustomobject]@{pid=$q.ProcessId;exe=$q.ExecutablePath;command=$q.CommandLine;ports=@(Get-NetTCPConnection -State Listen -OwningProcess $q.ProcessId -ErrorAction SilentlyContinue | Select-Object -ExpandProperty LocalPort)}}) | ConvertTo-Json -Depth 4 -Compress",{timeoutMs:Math.min(timeoutMs,15000)});
-  const rows=JSON.parse(raw||'[]');const processes=Array.isArray(rows)?rows:[rows];
-  if(processes.length===0)throw discoveryError('ANTIGRAVITY_APP_NOT_RUNNING','Antigravity language server is not running');
-  if(processes.length!==1)throw discoveryError('ANTIGRAVITY_ENDPOINT_AMBIGUOUS','Expected one Antigravity language server');
-  const p=processes[0],token=p.command?.match(/--csrf_token(?:=|\s+)([^\s]+)/)?.[1];if(!token)throw discoveryError('ANTIGRAVITY_CREDENTIAL_UNAVAILABLE','Antigravity CSRF token unavailable');
-  for(const port of p.ports){if(Date.now()>=deadline)break;try{const response=await fetch('http://127.0.0.1:'+port+'/',{signal:AbortSignal.timeout(Math.max(1,Math.min(2000,deadline-Date.now())))});if(response.ok&&(await response.text()).includes('window.__APP_CONFIG__'))return {address:'http://127.0.0.1:'+port,csrfToken:token,exe:p.exe,pid:p.pid};}catch{}}
-  throw discoveryError('ANTIGRAVITY_ENDPOINT_UNAVAILABLE','Antigravity HTTP endpoint unavailable');
-}
-export async function antigravityRpc(method,body,{connection,timeoutMs=15000}={}) {
-  if(!/^[A-Za-z]+$/.test(method))throw new Error('Invalid RPC method');
-  const c=connection??await discoverAntigravity(),u=new URL(c.address);if(u.hostname!=='127.0.0.1'&&u.hostname!=='localhost')throw new Error('Local Antigravity endpoint required');
-  const response=await fetch(u.origin+'/exa.language_server_pb.LanguageServerService/'+method,{method:'POST',headers:{'content-type':'application/json','x-codeium-csrf-token':c.csrfToken},body:JSON.stringify(body),signal:AbortSignal.timeout(timeoutMs)});
-  const text=await response.text();if(!response.ok)throw Object.assign(new Error('Antigravity RPC '+method+' HTTP '+response.status), {httpStatus:response.status});
-  try{return JSON.parse(text);}catch{throw new Error('Antigravity RPC '+method+' returned invalid JSON');}
+  return sidecar('ping', {}, { home, timeoutMs });
 }
 
 const USER_INPUT = 'CORTEX_STEP_TYPE_USER_INPUT';
 const AGENT_INPUT = 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE';
 const ERROR_STEP = 'CORTEX_STEP_TYPE_ERROR_MESSAGE';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SIDECAR_TRANSPORT = 'antigravity-sidecar';
+const TRANSCRIPT_SOURCE = 'antigravity-transcript';
+const PEER_INPUT = /^\[agent-bridge v1 \| ([a-z][a-z0-9:-]*) → gemini \| ([a-z-]+)\]\r?\nMessage ID: ([^\r\n]+)\r?\n/;
+
+function requireSidecarOptions(options) {
+  if (options.connection !== undefined || options.rpc !== undefined || options.runAgentApi !== undefined) {
+    throw new TypeError('Antigravity test transport overrides require a managed Sidecar callback.');
+  }
+}
+
+function bridgeHeader(message) {
+  if (!UUID.test(message?.id ?? '') || !KINDS.includes(message.kind)
+    || !(AGENTS.includes(message.from) || (message.kind === 'task' && isExternalAddress(message.from)))) return undefined;
+  const prefix = `[agent-bridge v1 | ${message.from} → gemini | ${message.kind}]\nMessage ID: ${message.id}\n`;
+  return message.correlationId === undefined ? prefix
+    : UUID.test(message.correlationId) ? `${prefix}Correlation ID: ${message.correlationId}\n` : undefined;
+}
 
 function inputText(step) {
   if (step.type === USER_INPUT) return step.userInput?.userResponse
@@ -86,33 +93,33 @@ function laterActivity(steps, start, complete) {
 }
 
 function observation(target, fields) {
-  return { transport: 'antigravity-trajectory', conversationId: target.conversationId,
+  return { transport: SIDECAR_TRANSPORT, conversationId: target.conversationId,
     observedAt: new Date().toISOString(), ...fields };
 }
 
 function blocked(target, reasonCode, nextAction) {
   const result = observation(target, { state: 'send-blocked', executionState: 'not-started',
-    transport: 'antigravity-agentapi', transportState: 'not-submitted', reasonCode, nextAction });
+    transportState: 'not-submitted', reasonCode, nextAction });
   return { state: 'send-blocked', transport: result.transport, observation: result };
 }
 
 /** Only explicit bridge headers identify a request. Mentions, tool output and thinking do not. */
 export function observeAntigravityTrajectory(target, message, result) {
   const steps = result.trajectory?.steps ?? [];
-  const complete = (result.numTotalSteps ?? steps.length) <= steps.length;
-  const prefix = `[agent-bridge v1 | ${message.from} → gemini | ${message.kind}]\nMessage ID: ${message.id}\n`;
-  let input = -1;
-  for (let i = 0; i < steps.length; i++) {
+  const complete = result.historyComplete ?? ((result.numTotalSteps ?? steps.length) <= steps.length);
+  const prefix = bridgeHeader(message);
+  let input = -1, matchingInputs = 0;
+  for (let i = 0; prefix && i < steps.length; i++) {
     const text = inputText(steps[i]);
-    if (typeof text === 'string' && text.replaceAll('\r\n', '\n').startsWith(prefix)) input = i;
+    if (typeof text !== 'string' || !text.replaceAll('\r\n', '\n').startsWith(prefix)) continue;
+    input = i;
+    matchingInputs++;
   }
-  const common = { conversationStatus: result.status, recipientObserved: input >= 0, evidence: { source: 'GetCascadeTrajectory',
-    historyComplete: complete, totalSteps: result.numTotalSteps ?? steps.length } };
-  if (input < 0) return observation(target, { ...common, state: 'delivery-unconfirmed',
-    executionState: 'unknown', reasonCode: 'matching-input-not-observed',
+  const common = { conversationStatus: result.status, recipientObserved: matchingInputs === 1,
+    evidence: { source: TRANSCRIPT_SOURCE, historyComplete: complete, totalSteps: result.numTotalSteps ?? steps.length, matchingInputs } };
+  if (!common.recipientObserved) return observation(target, { ...common, state: 'delivery-unconfirmed',
+    executionState: 'unknown', reasonCode: matchingInputs > 1 ? 'matching-input-ambiguous' : 'matching-input-not-observed',
     nextAction: 'Check the recipient or its completion event; do not resend automatically.' });
-  common.transport = steps[input].type === USER_INPUT ? 'antigravity-rpc' : 'antigravity-agentapi';
-
   let end = steps.length;
   for (let i = input + 1; i < steps.length; i++) {
     if (inputText(steps[i]) !== null) { end = i; break; }
@@ -120,7 +127,8 @@ export function observeAntigravityTrajectory(target, message, result) {
   const activity = laterActivity(steps, end, complete);
   if (activity) common.laterActivity = activity;
   const executionId = steps[input].metadata?.executionId;
-  const evidence = { ...common.evidence, inputStepIndex: stepIndex(steps[input], input),
+  const createdAt = activityStep(steps[input], input).createdAt;
+  const evidence = { ...common.evidence, inputStepIndex: stepIndex(steps[input], input), ...(createdAt ? { inputCreatedAt: createdAt } : {}),
     ...(UUID.test(executionId ?? '') ? { executionId } : {}) };
   for (let i = input + 1; i < end; i++) {
     const step = steps[i];
@@ -145,91 +153,79 @@ export function observeAntigravityTrajectory(target, message, result) {
 }
 
 /** One read-only snapshot. A global RUNNING status never hides an earlier request's executor error. */
+async function readSidecarConversation(target, { home = homedir() } = {}, options = {}) {
+  requireSidecarOptions(options);
+  if (!UUID.test(target.conversationId ?? '')) {
+    throw discoveryError('ANTIGRAVITY_TARGET_MISMATCH', 'Use the registered Antigravity conversation ID');
+  }
+  const sidecar = options.sidecar ?? callAntigravitySidecar;
+  const metadata = await sidecar('metadata', { conversationId: target.conversationId }, { home, timeoutMs: options.timeoutMs });
+  if (metadata?.conversationId !== target.conversationId || (target.projectId && metadata.projectId !== target.projectId)) {
+    throw discoveryError('ANTIGRAVITY_TARGET_MISMATCH', 'Antigravity conversation or project does not match the registered target');
+  }
+  const readTranscript = options.readTranscript ?? readAntigravityTranscript;
+  return { ...await readTranscript(home, target.conversationId), status: metadata.status };
+}
+
 export async function inspectAntigravity(target, config, message, options = {}) {
   try {
-    const rpc = options.rpc ?? antigravityRpc;
-    const result = await rpc('GetCascadeTrajectory', {
-      cascadeId: target.conversationId, disableRehydration: true
-    }, options);
-    return observeAntigravityTrajectory(target, message, result);
-  } catch {
+    return observeAntigravityTrajectory(target, message, await readSidecarConversation(target, config, options));
+  } catch (error) {
     return observation(target, { state: 'delivery-unconfirmed', executionState: 'unknown',
-      reasonCode: 'trajectory-query-failed', nextAction: 'Inspect the existing conversation; do not resend automatically.' });
+      reasonCode: error?.code === 'ANTIGRAVITY_TARGET_MISMATCH'
+        ? 'conversation-identity-mismatch' : 'transcript-query-failed',
+      nextAction: 'Inspect the existing conversation; do not resend automatically.' });
   }
 }
 
-function existingModel(trajectory) {
-  const steps = trajectory.trajectory?.steps ?? [];
-  for (let i = steps.length - 1; i >= 0; i--) {
-    if (steps[i].type !== USER_INPUT) continue;
-    const user = steps[i].userInput;
-    const config = user?.userConfig ?? user?.lastUserConfig;
-    if (!config) continue;
-    const model = config.plannerConfig?.planModel;
-    if ((typeof model === 'number' && model > 0)
-      || (typeof model === 'string' && model !== '0' && model.length > 0 && !/UNSPECIFIED|UNKNOWN/i.test(model))) return model;
-    return null;
-  }
-  return null;
-}
-
-/** Official agentapi reuses the conversation's executor configuration; never invent a model or plan. */
+/** Managed agentapi sends to the pinned chat and reuses its selected app settings. */
 export async function sendAntigravity(target, prompt, config, message, options = {}) {
-  if (!UUID.test(target.conversationId ?? '') || !UUID.test(message?.id ?? '')) {
+  requireSidecarOptions(options);
+  const prefix = bridgeHeader(message);
+  if (!UUID.test(target.conversationId ?? '') || !prefix || typeof prompt !== 'string') {
     return blocked(target, 'invalid-conversation-or-message-id', 'Use the registered conversation and a bridge message UUID.');
   }
-  let connection;
-  try { connection = options.connection ?? await discoverAntigravity(); }
-  catch (error) { error.delivery = { submitted: false, phase: 'preflight', retryable: false }; throw error; }
-  if (!connection.exe) return blocked(target, 'agentapi-executable-unavailable', 'Open Antigravity and rediscover its language server.');
-  // Windows CreateProcess has a 32,767 UTF-16-unit command-line limit. Reserve quoting overhead.
-  // agentapi has no supported stdin/body-file option; never truncate or split a task into duplicate sends.
-  const args = ['agentapi', 'send-message', target.conversationId, prompt];
-  const commandUnits = [connection.exe, ...args].reduce((sum, value) => sum + value.length + (value.match(/["\\]/g)?.length ?? 0) + 3, 0);
-  if (commandUnits > 30000 || prompt.includes('\0')) {
-    return blocked(target, 'agentapi-content-too-large', 'Use a short bridge request referencing a shared task file. Nothing was sent.');
+  const fits = value => value.length + (value.match(/["\\]/g)?.length ?? 0) <= 29000 && !value.includes('\0');
+  let promptFile;
+  if (!fits(prompt) && options.bridgeRoot) {
+    const handoff = await handOffPrompt(prompt, message, options.bridgeRoot, 'gemini-prompt');
+    prompt = handoff.prompt;
+    promptFile = handoff.file;
   }
-  const rpc = options.rpc ?? antigravityRpc;
-  let previous;
+  if (!fits(prompt)) return blocked(target, 'agentapi-content-too-large',
+    'Use a short bridge request referencing a shared task file. Nothing was sent.');
+  if (!prompt.replaceAll('\r\n', '\n').startsWith(prefix)) {
+    return blocked(target, 'bridge-message-header-mismatch', 'Use the bridge-rendered message for the pinned recipient. Nothing was sent.');
+  }
+  let accepted = false;
   try {
-    previous = await rpc('GetCascadeTrajectory', { cascadeId: target.conversationId, disableRehydration: true }, { ...options, connection });
+    const sidecar = options.sidecar ?? callAntigravitySidecar;
+    const result = await sidecar('send', { conversationId: target.conversationId,
+      ...(target.projectId ? { projectId: target.projectId } : {}), prompt },
+    { home: config?.home, timeoutMs: options.timeoutMs ?? 22000 });
+    accepted = result?.conversationId === target.conversationId && result.status === 'accepted';
   } catch (error) {
-    if ([401,403].includes(error?.httpStatus)) {
-      throw discoveryError('ANTIGRAVITY_CREDENTIAL_UNAVAILABLE', 'Antigravity native authentication is unavailable');
+    if (error?.delivery?.submitted === false) {
+      if (error.code === 'ANTIGRAVITY_TARGET_MISMATCH') {
+        return blocked(target, 'conversation-identity-mismatch', 'Check the registered conversation and project. Nothing was sent.');
+      }
+      if (error.code === 'ANTIGRAVITY_AGENTAPI_UNAVAILABLE') {
+        return blocked(target, 'agentapi-not-started', 'Check the managed Antigravity Sidecar installation. Nothing was sent.');
+      }
+      throw error;
     }
-    throw discoveryError('ANTIGRAVITY_TARGET_UNAVAILABLE', 'Existing Antigravity conversation is not loaded');
+    // A lost response can follow a real submission. Query the transcript once and never replay here.
   }
-  // The exact cascade is the destination; a replacement or ambiguous response
-  // must never provide the model/preflight for a different chat.
-  if (previous.trajectory?.cascadeId !== target.conversationId) {
-    return blocked(target, 'conversation-identity-mismatch', 'The native trajectory does not match the saved recipient. Nothing was sent.');
-  }
-  if (target.projectId && previous.trajectory?.metadata?.projectId !== target.projectId) {
-    return blocked(target, 'conversation-project-mismatch', 'The native conversation project does not match the saved recipient. Nothing was sent.');
-  }
-  if (!existingModel(previous)) {
-    return blocked(target, 'existing-model-unavailable', 'Select a valid model in the existing Antigravity conversation. Nothing was sent.');
-  }
-  const run = options.runAgentApi ?? execFileAsync;
-  try {
-    await run(connection.exe, args, { windowsHide: true, encoding: 'utf8', timeout: options.cliTimeoutMs ?? 15000,
-      maxBuffer: 1024 * 1024, env: { ...process.env, ANTIGRAVITY_LS_ADDRESS: connection.address,
-        ANTIGRAVITY_CSRF_TOKEN: connection.csrfToken } });
-  } catch (error) {
-    if (['ENOENT', 'E2BIG', 'EINVAL'].includes(error.code)) {
-      return blocked(target, 'agentapi-not-started', 'Check the installed executable and request size. Nothing was sent.');
-    }
-    // CLI errors may include the original argv/body. Never return stdout, stderr or error.message.
-    const observed = await inspectAntigravity(target, config, message, { ...options, connection });
-    return { state: 'delivery-error', transport: 'antigravity-agentapi', observation: {
-      ...observed, transportState: 'uncertain',
-      ...(observed.state === 'delivery-unconfirmed' ? { reasonCode: 'agentapi-failed-or-timed-out' } : {})
-    } };
-  }
-  const observed = await inspectAntigravity(target, config, message, { ...options, connection });
-  return { state: 'native-accepted', transport: 'antigravity-agentapi', conversationId: target.conversationId,
+  const observed = await inspectAntigravity(target, config, message, options);
+  if (!accepted) return { state: 'delivery-error', transport: SIDECAR_TRANSPORT, observation: {
+    ...observed, transportState: 'uncertain',
+    ...(observed.state === 'delivery-unconfirmed' ? { reasonCode: 'agentapi-failed-or-timed-out' } : {})
+  } };
+  return { state: 'native-accepted', transport: SIDECAR_TRANSPORT, conversationId: target.conversationId,
+    ...(promptFile ? { promptFile } : {}),
     observation: { ...observed, transportState: 'native-accepted' } };
 }
+
 export function formatAntigravitySteps(steps) {
   const messages = [];
   for (const step of steps ?? []) {
@@ -237,6 +233,10 @@ export function formatAntigravitySteps(steps) {
       const text = step.userInput?.userResponse
         || step.userInput?.items?.map(item => item.text).filter(Boolean).join('\n') || '';
       if (text) messages.push({ type: 'user', text });
+    } else if (step.type === AGENT_INPUT) {
+      const text = inputText(step);
+      const [, from, kind, id] = PEER_INPUT.exec(text ?? '') ?? [];
+      if (bridgeHeader({ from, kind, id })) messages.push({ type: 'user', text });
     } else if (step.type === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE') {
       const text = step.plannerResponse?.modifiedResponse || step.plannerResponse?.response || '';
       if (text) messages.push({ type: 'assistant', text });
@@ -244,10 +244,8 @@ export function formatAntigravitySteps(steps) {
   }
   return messages.slice(-8);
 }
-export async function readAntigravity(target, config, options) {
-  const result = await antigravityRpc('GetCascadeTrajectory', {
-    cascadeId: target.conversationId, disableRehydration: true
-  }, options);
+export async function readAntigravity(target, config, options = {}) {
+  const result = await readSidecarConversation(target, config, options);
   return {
     conversationId: target.conversationId, status: result.status,
     numTotalSteps: result.numTotalSteps,

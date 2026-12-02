@@ -24,7 +24,8 @@ test('delegation preserves bounded instructions and current-session model choice
   assert.throws(() => validateDelegation({ ...body, commitPolicy: 'commit' }), /no-commit/);
   assert.throws(() => validateDelegation({ ...body, doneWhen: [] }), /completion criteria/);
   assert.throws(() => validateDelegation({ ...body, writeScope: ['relative/file'] }), /writeScope/);
-  assert.throws(() => validateDelegation({ ...body, objective: '가'.repeat(17000) }), /48 KiB/);
+  // Size never rejects a delegation: bridge.send hands a long body over as a file.
+  assert.doesNotThrow(() => validateDelegation({ ...body, objective: '가'.repeat(17000) }));
 });
 
 test('same logical delegation has a stable envelope ID and never retries a failing send', async () => {
@@ -41,24 +42,29 @@ test('same logical delegation has a stable envelope ID and never retries a faili
   await assert.rejects(() => delegate({ send: async () => { calls++; throw Error('uncertain'); } },
     { profile, taskType: 'writing', task, from: 'codex' }), /uncertain/);
   assert.equal(calls, 1);
-  await assert.rejects(() => delegate(bridge, { profile, taskType: 'writing', task, from: 'gemini' }), /must differ/);
-  assert.equal(messages.length, 3);
+  // The same app is no longer refused here: send() picks another chat of that app and
+  // refuses only the sending chat itself (see same-app.test.mjs).
+  await delegate(bridge, { profile, taskType: 'writing', task, from: 'gemini' });
+  assert.deepEqual([messages.length, messages.at(-1).from, messages.at(-1).to], [4, 'gemini', 'gemini']);
 });
 
-test('exact-model evidence must belong to the bridge registered target before any send', async t => {
+test('exact-model evidence pins the task to that chat, registered or not', async t => {
   const root = await mkdtemp(join(tmpdir(), 'bridge-delegation-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, '.bridge'));
   const config = join(root, '.bridge/config.json');
   await writeFile(config, JSON.stringify({ agents: { codex: { threadId: sessionId } } }));
   const profile = await loadRoutingProfile();
-  let calls = 0;
-  const bridge = { root, async send(message) { calls++; return { message }; } };
+  const sent = [];
+  const bridge = { root, async send(message) { sent.push(message); return { message }; } };
   await delegate(bridge, { profile, taskType: 'logic', task, from: 'claude', sessionId, evidence });
-  assert.equal(calls, 1);
+  assert.deepEqual(sent[0].recipientSession, { threadId: sessionId, hostId: 'local' });
+  // Another registered chat does not redirect a task whose evidence names this chat.
   await writeFile(config, JSON.stringify({ agents: { codex: { threadId: '22222222-2222-4222-a222-222222222222' } } }));
-  await assert.rejects(() => delegate(bridge, { profile, taskType: 'logic', task, from: 'claude', sessionId, evidence }), /registered recipient/);
-  assert.equal(calls, 1);
+  await delegate(bridge, { profile, taskType: 'logic', task, from: 'claude', sessionId, evidence });
+  assert.deepEqual(sent[1].recipientSession, { threadId: sessionId, hostId: 'local' });
+  await assert.rejects(() => delegate(bridge, { profile, taskType: 'logic', task, from: 'claude' }), /execution evidence/);
+  assert.equal(sent.length, 2);
 });
 
 test('policy edits and recipient changes cannot submit the same task revision twice', async t => {

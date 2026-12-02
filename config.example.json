@@ -17,5 +17,10 @@
       "projectId": "<projectId>",
       "permissionClass": "prompting"
     }
+  },
+  "reporting": {
+    "repository": "<owner>/<repo>",
+    "mode": "auto",
+    "autoSubmit": false
   }
 }

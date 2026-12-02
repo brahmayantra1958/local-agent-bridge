@@ -3,6 +3,7 @@ import { join, resolve, dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileAsync } from './runtime.mjs';
 import { validateDelegation } from './delegation.mjs';
+import { isExternalAddress } from './external-address.mjs';
 
 // Delegated write scope, enforced without model turns, watchers or polling:
 // - reservations are derived from the persisted delegation messages themselves
@@ -14,12 +15,13 @@ import { validateDelegation } from './delegation.mjs';
 // contract violation that requires attention.
 
 export const SCOPE_RESERVATION_HOURS = 24;
-const MAX_DIRECTORY_ENTRIES = 20000;
+// No count caps: every directory entry, git entry and git root is recorded and every
+// finding is listed. Only content hashing is bounded: a larger file is compared by
+// size and mtime instead of a hash, which still detects the change.
 const MAX_HASH_BYTES = 64 * 1024 * 1024;
 const MAX_GIT_HASH_BYTES = 8 * 1024 * 1024;
-const MAX_GIT_ENTRIES = 5000;
-const MAX_GIT_ROOTS = 5;
-const LISTED = 20;
+const absolutePaths = value => Array.isArray(value) && value.every(path => typeof path === 'string'
+  && (/^[A-Za-z]:[\\/]/.test(path) || path.startsWith('/') || path.startsWith('\\\\')));
 
 export function normalizeScopePath(value) {
   const full = resolve(value).replaceAll('\\', '/').replace(/\/+$/, '');
@@ -28,9 +30,19 @@ export function normalizeScopePath(value) {
 export const pathsOverlap = (a, b) => a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
 export const insideAny = (path, roots) => roots.some(root => path === root || path.startsWith(root + '/'));
 
-/** Only delegation.v1 task bodies carry a machine-readable scope. */
+/** Only delegation.v1 task bodies carry a machine-readable scope. A task from an
+ * external sender is never a delegation: it reserves nothing and gets no check. */
 export function delegationScope(message) {
-  if (message?.kind !== 'task' || typeof message.body !== 'string' || !message.body.trimStart().startsWith('{')) return null;
+  if (message?.kind !== 'task' || isExternalAddress(message.from)) return null;
+  // A delegation longer than the inline body keeps its scope beside the body file reference.
+  const handed = message.bodyFile?.scope;
+  if (handed && typeof handed === 'object') {
+    if (typeof handed.profileId !== 'string' || typeof handed.taskId !== 'string' || !Number.isSafeInteger(handed.revision)
+      || !absolutePaths(handed.writeScope) || !absolutePaths(handed.doNotChange)) return null;
+    return { profileId: handed.profileId, taskId: handed.taskId, revision: handed.revision,
+      writeScope: handed.writeScope, doNotChange: handed.doNotChange };
+  }
+  if (typeof message.body !== 'string' || !message.body.trimStart().startsWith('{')) return null;
   let body;
   try { body = validateDelegation(JSON.parse(message.body)); } catch { return null; }
   return { profileId: body.profileId, taskId: body.taskId, revision: body.revision,
@@ -72,7 +84,7 @@ function overlapsWith(paths, reservations, candidate) {
       && !(row.profileId === candidate.profileId && row.taskId === candidate.taskId))
     .map(row => ({ messageId: row.messageId, taskId: row.taskId, revision: row.revision, holder: row.holder,
       expiresAt: row.expiresAt, overlaps: normalized.flatMap(path => row.writeScope
-        .filter(reserved => pathsOverlap(path, reserved)).map(reserved => ({ path, reserved }))).slice(0, 5) }))
+        .filter(reserved => pathsOverlap(path, reserved)).map(reserved => ({ path, reserved }))) }))
     .filter(row => row.overlaps.length);
 }
 
@@ -112,14 +124,13 @@ async function fingerprint(path, maxHashBytes = MAX_HASH_BYTES) {
 
 async function directoryManifest(root) {
   const files = {}, pending = [''];
-  let count = 0, truncated = false;
-  while (pending.length && !truncated) {
+  const truncated = false;
+  while (pending.length) {
     const relative = pending.pop();
     let rows;
     try { rows = await readdir(join(root, relative), { withFileTypes: true }); }
     catch { files[relative || '.'] = { unreadable: true }; continue; }
     for (const row of rows) {
-      if (++count > MAX_DIRECTORY_ENTRIES) { truncated = true; break; }
       const child = relative ? relative + '/' + row.name : row.name;
       if (row.isDirectory() && !row.isSymbolicLink()) { pending.push(child); continue; }
       try { const info = await lstat(join(root, child)); files[child] = { size: info.size, mtimeMs: info.mtimeMs }; }
@@ -188,7 +199,6 @@ export async function gitWorkTrees(paths, { git = 'git', run = runGit } = {}) {
       const top = (await run(git, ['rev-parse', '--show-toplevel'], directory)).trim();
       if (top) roots.set(normalizeScopePath(top), resolve(top));
     } catch { /* Not a work tree, or git is unavailable. */ }
-    if (roots.size >= MAX_GIT_ROOTS) break;
   }
   return [...roots.values()];
 }
@@ -199,13 +209,12 @@ export async function gitWorkingState(root, { git = 'git', run = runGit } = {}) 
   try { head = (await run(git, ['rev-parse', '--verify', 'HEAD'], root)).trim() || null; } catch { /* Unborn branch. */ }
   const output = await run(git, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], root);
   const parts = output.split('\0'), files = {};
-  let count = 0, truncated = false;
+  const truncated = false;
   for (let index = 0; index < parts.length; index++) {
     const entry = parts[index];
     if (entry.length < 4) continue;
     const status = entry.slice(0, 2);
     if (status[0] === 'R' || status[0] === 'C') index++;
-    if (++count > MAX_GIT_ENTRIES) { truncated = true; break; }
     const absolute = join(root, entry.slice(3));
     files[normalizeScopePath(absolute)] = { status, ...await fingerprint(absolute, MAX_GIT_HASH_BYTES) };
   }
@@ -275,17 +284,15 @@ export async function checkScope({ scope, baseline, messages = [], resultBody, e
   return { version: 1, taskMessageId: baseline.messageId, taskId: scope.taskId, revision: scope.revision,
     checkedAt: now().toISOString(), baselineTakenAt: baseline.takenAt,
     state: requiresAttention ? 'violation' : warnings ? 'warning' : 'clean',
-    doNotChange: { checked: baseline.doNotChange.length, changes: protectedChanges.slice(0, LISTED),
-      ...(protectedChanges.length > LISTED ? { omitted: protectedChanges.length - LISTED } : {}) },
-    outsideWriteScope: { source: (baseline.git ?? []).length ? 'git' : 'unavailable', paths: observed.slice(0, LISTED),
-      ...(observed.length > LISTED ? { omitted: observed.length - LISTED } : {}),
+    doNotChange: { checked: baseline.doNotChange.length, changes: protectedChanges },
+    outsideWriteScope: { source: (baseline.git ?? []).length ? 'git' : 'unavailable', paths: observed,
       ...(headMoved.length ? { headMoved } : {}), ...(gitUnavailable.length ? { unavailable: gitUnavailable } : {}) },
-    declaredOutsideWriteScope: declaredOutside.slice(0, LISTED), requiresAttention };
+    declaredOutsideWriteScope: declaredOutside, requiresAttention };
 }
 
 /** One line for the requester, rendered into the same result delivery. */
 export function scopeCheckNote(check) {
-  const list = paths => paths.slice(0, 3).join(', ') + (paths.length > 3 ? ` (+${paths.length - 3} more)` : '');
+  const list = paths => paths.join(', ');
   const changes = check.doNotChange.changes;
   const confirmed = changes.filter(row => !row.reservedBy && row.change !== 'unverifiable');
   const reserved = changes.filter(row => row.reservedBy), unverifiable = changes.filter(row => row.change === 'unverifiable');

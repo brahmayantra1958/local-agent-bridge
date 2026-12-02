@@ -1,10 +1,12 @@
 import { open, opendir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { assertAgent, assertId, KINDS } from './protocol.mjs';
+import { assertEndpoint, assertId, KINDS } from './protocol.mjs';
 
 const time = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : undefined;
 const integer = (value, fallback, min, max, name) => {
+  // No default cap: discovery and scans run to the end unless a caller passes its own bound.
+  if (value === undefined && fallback === Infinity) return Infinity;
   const result = value ?? fallback;
   if (!Number.isSafeInteger(result) || result < min || result > max) throw new Error(`Invalid ${name}`);
   return result;
@@ -24,8 +26,8 @@ export async function findCodexRollout(target, config = {}, options = {}) {
     ?? (config.home ? join(config.home, '.codex') : process.env.CODEX_HOME || join(homedir(), '.codex'));
   const sessions = join(codexHome, 'sessions');
   const suffix = `-${target.threadId}.jsonl`;
-  const maxDirectories = integer(options.maxDirectories, 4096, 1, 10000, 'maxDirectories');
-  const maxEntries = integer(options.maxEntries, 100000, 1, 1000000, 'maxEntries');
+  const maxDirectories = integer(options.maxDirectories, Infinity, 1, Number.MAX_SAFE_INTEGER, 'maxDirectories');
+  const maxEntries = integer(options.maxEntries, Infinity, 1, Number.MAX_SAFE_INTEGER, 'maxEntries');
   let directories = 0, entries = 0, limited = false;
   const visited = new Set(), found = new Set();
   async function scan(directory, descendants = false) {
@@ -87,7 +89,7 @@ function exactInbound(row, threadId, message) {
  * malformed, replaced, growing or limited scan can confirm a found receipt but
  * cannot support negative evidence. No text or tool result leaves this module. */
 export async function scanCodexRollout(path, threadId, message, options = {}) {
-  const maxScanBytes = integer(options.maxScanBytes, 256 * 1024 * 1024, 1, 1024 * 1024 * 1024, 'maxScanBytes');
+  const maxScanBytes = integer(options.maxScanBytes, Infinity, 1, Number.MAX_SAFE_INTEGER, 'maxScanBytes');
   const maxLineBytes = integer(options.maxLineBytes, 8 * 1024 * 1024, 1, 64 * 1024 * 1024, 'maxLineBytes');
   const file = await open(path, 'r');
   try {
@@ -147,7 +149,8 @@ export async function scanCodexRollout(path, threadId, message, options = {}) {
 }
 
 export async function inspectCodexRollout(target, config, message, options = {}) {
-  assertId(target?.threadId); assertId(message?.id); assertAgent(message?.from);
+  // The sender is an app or an external sender (ext:<name>); the header names it.
+  assertId(target?.threadId); assertId(message?.id); assertEndpoint(message?.from);
   if (message.correlationId !== undefined) assertId(message.correlationId);
   if (message.kind !== undefined && !KINDS.includes(message.kind)) throw new Error('Invalid message kind');
   const base = { transport: 'codex-app-tools', sessionId: target.threadId, messageId: message.id,

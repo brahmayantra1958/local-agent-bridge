@@ -52,7 +52,8 @@ test('Claude stable host identity survives runtime replacement without matching 
   assert(!sessionMatches('claude',original,{...original,hostSessionId:'local_other'}));
   const target = selectMessageTarget({to:'claude',recipientSession:{hostSessionId:original.hostSessionId}},
     {agents:{claude:{sessionId:'unrelated-runtime',hostSessionId:'local_other',permissionClass:'prompting'}}});
-  assert.deepEqual(target,{hostSessionId:original.hostSessionId,permissionClass:'prompting'});
+  // A different chat never inherits the registered chat's permission class.
+  assert.deepEqual(target,{hostSessionId:original.hostSessionId});
 });
 
 test('inbox identity matching separates chats and preserves explicit host/project boundaries', () => {

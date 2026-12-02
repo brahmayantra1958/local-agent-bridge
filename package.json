@@ -1,8 +1,12 @@
 {
   "name": "local-agent-bridge",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "0BSD",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/brahmayantra1958/local-agent-bridge.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -10,7 +14,12 @@
   "scripts": {
     "test": "node --test",
     "bridge": "node bin/agent-bridge.mjs",
-    "verify": "node bin/agent-bridge.mjs verify"
+    "verify": "node bin/agent-bridge.mjs verify",
+    "doctor": "node bin/agent-bridge.mjs doctor",
+    "repair": "node bin/agent-bridge.mjs repair",
+    "report": "node bin/agent-bridge.mjs report",
+    "reports": "node bin/agent-bridge.mjs reports",
+    "intake": "node bin/agent-bridge.mjs intake"
   },
   "exports": "./src/index.mjs",
   "bin": {

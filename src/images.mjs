@@ -28,7 +28,7 @@ export function selectImageRoute(request) {
 export function createImageTask(request, { webSkillPath } = {}) {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(request?.taskId ?? '')
     || !Number.isSafeInteger(request.revision ?? 1) || (request.revision ?? 1) < 1) throw new Error('Invalid image task identity');
-  if (!nonempty(request.prompt) || Buffer.byteLength(request.prompt) > 24000) throw new Error('Image prompt must contain 1–24000 UTF-8 bytes');
+  if (!nonempty(request.prompt)) throw new Error('Image prompt is required');
   if (!nonempty(request.projectRoot) || !isAbsolute(request.projectRoot)) throw new Error('Absolute image project root is required');
   const attachments = request.attachments ?? [];
   if (!Array.isArray(attachments) || !attachments.every(path => nonempty(path) && isAbsolute(path))) throw new Error('Image attachments must be absolute paths');
@@ -45,12 +45,14 @@ export function createImageTask(request, { webSkillPath } = {}) {
       : 'Read the installed ChatGPT image skill and use chatgpt.com in Pro mode. Reuse the project conversation registry. Confirm the visible Pro and image-generation selection before sending. Return the final image, conversation URL and chatgpt-log.jsonl path. If Pro is unavailable, report blocked; do not silently change routes.',
     completion: 'Save and inspect the requested result in projectRoot. Report actual artifacts and unverified items. Reply once when completed, failed or blocked; do not send ACKs. Never submit the same task simultaneously to both routes.',
   };
-  if (Buffer.byteLength(JSON.stringify(task)) > 46 * 1024) throw new Error('Image task exceeds the message budget');
+  // No size limit: bridge.send hands a long task over as a file.
   return task;
 }
 
 /** A tool callback executes locally; remote tasks reuse the registered session transport. */
 export async function dispatchImageTask(bridge, { from, request, webSkillPath, handlers = {} } = {}) {
+  // Without --from, the running chat names its own app.
+  if (from === undefined && typeof bridge.identify === 'function') from = (await bridge.identify())?.app;
   assertAgent(from);
   const task = createImageTask(request, { webSkillPath });
   const id = delegationMessageId({ profileId: 'agent-bridge-images', taskId: task.taskId, revision: task.revision });
@@ -61,11 +63,15 @@ export async function dispatchImageTask(bridge, { from, request, webSkillPath, h
       try { settings = JSON.parse(await readFile(join(bridge.root, '.bridge', 'config.json'), 'utf8')); }
       catch (error) { if (error.code !== 'ENOENT') throw error; }
     }
-    if (settings && !settings.agents?.[task.app]) {
-      return { state: 'route-unavailable', task, reason: `${task.app} is not registered`, messageId: id,
+    let reachable = Boolean(!settings || settings.agents?.[task.app]);
+    if (!reachable && typeof bridge.resolveChat === 'function') {
+      try { reachable = Boolean((await bridge.resolveChat(task.app))?.session); } catch { reachable = false; }
+    }
+    if (!reachable) {
+      return { state: 'route-unavailable', task, reason: `${task.app} is not registered and no open ${task.app} chat was found`, messageId: id,
         nextAction: task.route === 'codex-imagegen'
-          ? 'Register Codex, or create the image with a tool available in the current chat.'
-          : 'Register Claude (with Claude in Chrome) for the ChatGPT web route, or use an image tool available here.' };
+          ? 'Open a Codex chat, or create the image with a tool available in the current chat.'
+          : 'Open a Claude chat (with Claude in Chrome) for the ChatGPT web route, or use an image tool available here.' };
     }
     const delivery = await bridge.send({ id, from, to: task.app, kind: 'task', body: JSON.stringify(task) });
     const status = delivery.status ?? null;

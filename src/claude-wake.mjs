@@ -19,15 +19,14 @@ export async function readClaudeWakeTarget(target,config={}) {
   if(!host(target?.hostSessionId))return failed('claude-wake-host-required');
   const base=join(config.home??homedir(),'AppData','Roaming','Claude','claude-code-sessions');
   const accounts=(await readdir(base,{withFileTypes:true}).catch(()=>[])).filter(x=>x.isDirectory()&&uuid(x.name));
-  if(accounts.length>64)return failed('claude-wake-metadata-unavailable');
   const matches=[];let count=0;
   for(const account of accounts) {
     const orgs=(await readdir(join(base,account.name),{withFileTypes:true})).filter(x=>x.isDirectory()&&uuid(x.name));
     for(const org of orgs) {
-      if(++count>256)return failed('claude-wake-metadata-unavailable');
+      count++;
       const path=join(base,account.name,org.name,target.hostSessionId+'.json');
       try {
-        const info=await stat(path);if(info.size>2*1024*1024)return failed('claude-wake-metadata-unavailable');
+        await stat(path);
         const row=JSON.parse(await readFile(path,'utf8'));
         if(row.sessionId!==target.hostSessionId||!uuid(row.cliSessionId)||typeof row.title!=='string'||!row.title.trim())return failed('claude-wake-metadata-unavailable');
         matches.push({hostSessionId:row.sessionId,sessionId:row.cliSessionId,title:row.title,isArchived:row.isArchived===true});
@@ -72,7 +71,7 @@ export async function inspectClaudeUiReceipt(target,config,message,options={}) {
     ||!Number.isFinite(Date.parse(attempt?.attemptedAt))||! /^[a-f0-9]{64}$/.test(attempt?.promptSha256??''))return null;
   const location=await(options.findTranscript??findClaudeTranscript)(target,config);
   if(!location.path)return null;
-  const before=await stat(location.path);if(before.size>256*1024*1024)return null;
+  const before=await stat(location.path);
   const stream=createReadStream(location.path,{start:0,end:Math.max(0,before.size-1),encoding:'utf8'});
   const lines=createInterface({input:stream,crlfDelay:Infinity});let found;
   try {

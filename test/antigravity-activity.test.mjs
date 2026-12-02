@@ -38,7 +38,7 @@ test('later stream interruption is visible without replacing the original model 
   assert.equal(result.state, fixture.expectedOriginalState);
   assert.equal(result.executionState, 'failed');
   assert.equal(result.reasonCode, 'plan-model-not-specified');
-  assert.deepEqual(result.evidence, { source: 'GetCascadeTrajectory', historyComplete: true, totalSteps: 167,
+  assert.deepEqual(result.evidence, { source: 'antigravity-transcript', historyComplete: true, totalSteps: 167, matchingInputs: 1,
     inputStepIndex: 4, executionId: fixture.originalInput.executionId, errorStepIndex: 5, errorId: errorBase + '-5' });
   const activity = result.laterActivity;
   assert.equal(activity.relationship, 'later-input-unattributed');

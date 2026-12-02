@@ -1,0 +1,855 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Bridge 설치</title>
+<style>
+/* Neutral tokens shared with docs/assets/bridge-hero.svg. Areas are separated by
+   space, alignment and type size only: no cards, fills or borders (DESIGN 6절). */
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff; --text: #1f2328; --muted: #59636e; --faint: #6e7681;
+  --fill: #0969da; --link: #0969da;
+  --ok: #1a7f37; --warn: #9a6700; --err: #d1242f;
+  --track: rgba(31, 35, 40, .12); --hover: rgba(31, 35, 40, .06);
+  --tip-bg: #1f2328; --tip-fg: #ffffff; --knob: #ffffff;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+  font-size: 14px; line-height: 1.5;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1117; --text: #e6edf3; --muted: #adb5bf; --faint: #8c959f;
+    --fill: #1f6feb; --link: #4493f8; --ok: #3fb950; --warn: #d29922; --err: #f85149;
+    --track: rgba(240, 246, 252, .16); --hover: rgba(240, 246, 252, .08);
+    --tip-bg: #e6edf3; --tip-fg: #1f2328;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1117; --text: #e6edf3; --muted: #adb5bf; --faint: #8c959f;
+  --fill: #1f6feb; --link: #4493f8; --ok: #3fb950; --warn: #d29922; --err: #f85149;
+  --track: rgba(240, 246, 252, .16); --hover: rgba(240, 246, 252, .08);
+  --tip-bg: #e6edf3; --tip-fg: #1f2328;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+button, input { font: inherit; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+.topbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s5); padding: var(--s3) var(--s5) var(--s1); }
+.brand { font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.brand .ver { margin-left: 6px; font-weight: 400; color: var(--faint); }
+.steps { display: flex; align-items: center; gap: var(--s4); margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--faint); }
+.steps[hidden] { display: none; }
+.steps li { display: inline-flex; align-items: center; gap: 6px; }
+.steps .num { display: inline-grid; place-items: center; width: 18px; font-size: 12px; font-weight: 600; }
+.steps li.cur { color: var(--text); font-weight: 600; }
+.steps li.done { color: var(--muted); }
+.tools { display: flex; gap: 2px; margin-left: auto; }
+.icon-btn { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.icon-btn:hover { background: var(--hover); color: var(--text); }
+.icon-btn[aria-pressed="true"] { color: var(--link); }
+.banner { display: flex; align-items: center; gap: 6px; margin: 0; padding: 0 var(--s5); font-size: 12px; color: var(--faint); }
+.banner[hidden] { display: none; }
+
+.workspace { display: flex; justify-content: center; align-items: flex-start; gap: var(--s7); padding: var(--s5); }
+main.view { width: min(560px, 100%); outline: none; }
+h1 { margin: 0 0 var(--s2); font-size: 22px; line-height: 1.3; font-weight: 600; letter-spacing: -.01em; }
+.lede { margin: 0 0 var(--s6); color: var(--muted); }
+.mini { margin: 0 0 var(--s2); font-size: 12px; font-weight: 600; color: var(--faint); }
+.faint { color: var(--faint); }
+.mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; color: var(--faint); word-break: break-all; }
+
+.ic { flex: none; }
+.ic.ok { color: var(--ok); } .ic.run { color: var(--link); } .ic.wait { color: var(--faint); }
+.ic.warn { color: var(--warn); } .ic.err { color: var(--err); }
+.spin { animation: spin .9s linear infinite; transform-origin: 50% 50%; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.rows { display: grid; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
+.row { display: flex; align-items: center; gap: var(--s3); min-height: 40px; }
+.pick { display: flex; align-items: center; gap: var(--s3); min-height: 40px; cursor: pointer; }
+.pick input { width: 18px; height: 18px; margin: 0; accent-color: var(--fill); }
+.app-head { display: inline-flex; align-items: center; gap: var(--s2); min-width: 0; }
+.app-icon { width: 20px; height: 20px; flex: none; object-fit: contain; border-radius: 4px; }
+.name { font-size: 15px; font-weight: 600; white-space: nowrap; }
+.sub { margin-left: 2px; font-size: 13px; font-weight: 400; color: var(--faint); }
+.state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.chat { display: inline-block; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; color: var(--faint); }
+.note { margin: 0 0 var(--s2) 30px; font-size: 13px; color: var(--muted); }
+.note .mono { display: block; margin-top: 2px; }
+
+.ready { margin-top: var(--s6); }
+.ready-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); margin: 0 0 var(--s1); }
+.disclosure { display: inline-flex; align-items: center; gap: var(--s2); padding: 4px 0; border: 0; border-radius: 4px; background: transparent; color: var(--text); cursor: pointer; }
+.disclosure.quiet { color: var(--muted); }
+.disclosure .chev { color: var(--faint); transition: transform .15s; }
+.disclosure[aria-expanded="true"] .chev { transform: rotate(180deg); }
+.details { display: grid; gap: 4px; margin: var(--s2) 0 0; padding: 0 0 0 2px; list-style: none; font-size: 13px; color: var(--muted); }
+.details li { display: flex; align-items: center; gap: var(--s2); }
+.details .mono { min-width: 0; }
+.adv { margin-top: var(--s5); }
+.adv-list { display: grid; gap: 2px; margin: var(--s2) 0 0 26px; padding: 0; list-style: none; }
+
+.actions { display: flex; align-items: center; gap: var(--s4); min-height: 38px; margin-top: var(--s6); }
+.actions > .primary, .actions > .okline, .actions > .hint { margin-left: auto; }
+.actions > .hint + .primary { margin-left: 0; }
+.primary { display: inline-flex; align-items: center; gap: var(--s2); min-height: 38px; padding: 0 22px; border: 0; border-radius: 6px; background: var(--fill); color: #ffffff; font-weight: 600; cursor: pointer; }
+.primary:disabled { opacity: .4; cursor: not-allowed; }
+.primary .ic { color: #ffffff; }
+.text-btn { display: inline-flex; align-items: center; gap: 4px; padding: 6px 2px; border: 0; border-radius: 4px; background: transparent; color: var(--link); text-decoration: none; cursor: pointer; }
+.text-btn:hover { text-decoration: underline; }
+.text-btn:disabled { opacity: .5; cursor: not-allowed; text-decoration: none; }
+.danger-btn { padding: 6px 2px; border: 0; border-radius: 4px; background: transparent; color: var(--err); font-weight: 600; cursor: pointer; }
+.danger-text { color: var(--err); }
+.hint { font-size: 13px; color: var(--muted); }
+.hint.tight { margin: var(--s1) 0 0; }
+.okline { display: flex; align-items: center; gap: var(--s2); margin: 0; }
+.okline.gap { margin-bottom: var(--s6); }
+
+.progress { height: 3px; margin: var(--s4) 0 var(--s5); overflow: hidden; border-radius: 2px; background: var(--track); }
+.progress > i { display: block; height: 100%; background: var(--fill); transition: width .3s; }
+.steplist { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.steplist .row { min-height: 34px; }
+.step.wait .label { color: var(--faint); }
+.step.run .label, .step.err .label { font-weight: 600; }
+.error { display: flex; align-items: flex-start; gap: var(--s2); margin: var(--s5) 0 0; }
+.error p { margin: 0; }
+.error .mono { margin-top: var(--s1); }
+.log-wrap { margin-top: var(--s6); }
+.log { max-height: 200px; margin: 0; overflow: auto; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; line-height: 1.55; color: var(--muted); white-space: pre-wrap; word-break: break-all; }
+
+.prompt { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); margin: 0; font-size: 16px; }
+.prompt q { font-weight: 600; }
+.block { margin-top: var(--s6); }
+/* The register screen holds three apps and three test pairs: tighter rhythm keeps
+   the test button inside a 780x640 window while the pairs run. */
+main.view[data-phase="register"] .lede { margin-bottom: var(--s5); }
+main.view[data-phase="register"] .block { margin-top: var(--s5); }
+main.view[data-phase="register"] .rows { gap: var(--s1); }
+main.view[data-phase="register"] .rows .row { min-height: 34px; }
+main.view[data-phase="register"] .steplist .row { min-height: 30px; }
+main.view[data-phase="register"] .actions { margin-top: var(--s5); }
+.next { display: grid; justify-items: end; gap: 2px; margin-left: auto; font-size: 13px; color: var(--muted); text-align: right; }
+.next .line { display: inline-flex; align-items: center; gap: 6px; }
+.next .sfx { font-size: 12px; color: var(--faint); }
+.status-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); margin: 0 0 var(--s6); color: var(--muted); }
+.status-line .text-btn { margin-left: var(--s2); }
+.update { display: grid; justify-items: start; gap: var(--s3); margin: 0 0 var(--s6); }
+.update .ready-line { margin: 0; }
+.switch { position: relative; flex: none; width: 36px; height: 20px; padding: 0; border: 0; border-radius: 10px; background: var(--track); cursor: pointer; transition: background .15s; }
+.switch .knob { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--knob); box-shadow: 0 0 0 1px rgba(0, 0, 0, .14); transition: transform .15s; }
+.switch[aria-checked="true"] { background: var(--fill); }
+.switch[aria-checked="true"] .knob { transform: translateX(16px); }
+.switch:disabled { opacity: .5; cursor: progress; }
+.confirm { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s3); margin: 0 0 var(--s2) 48px; }
+.confirm.wide { margin-left: 26px; }
+.rows .note.keep { margin-left: 48px; }
+
+.help { flex: none; width: 240px; padding-top: 4px; }
+.help[hidden] { display: none; }
+.help-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--s3); }
+.help h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+.help ul { display: grid; gap: var(--s2); margin: 0 0 var(--s4); padding-left: 18px; font-size: 13px; color: var(--muted); }
+
+#tip { position: fixed; z-index: 20; left: 0; top: 0; max-width: 340px; padding: 4px 8px; border-radius: 4px; background: var(--tip-bg); color: var(--tip-fg); font-size: 12px; line-height: 1.4; pointer-events: none; opacity: 0; transition: opacity .08s; overflow-wrap: anywhere; }
+#tip.show { opacity: 1; }
+
+@media (max-width: 760px) {
+  .workspace { flex-direction: column; align-items: center; gap: var(--s5); }
+  .help { width: min(560px, 100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin { animation: none; }
+  .progress > i, .switch, .switch .knob, .disclosure .chev, #tip { transition: none; }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">Agent Bridge<span class="ver" id="ver"></span></div>
+  <ol class="steps" id="steps"></ol>
+  <div class="tools" id="tools"></div>
+</header>
+<p class="banner" id="banner" hidden></p>
+<div class="workspace">
+  <main class="view" id="view" tabindex="-1"></main>
+  <aside class="help" id="help" hidden></aside>
+</div>
+<p id="live" class="sr-only" aria-live="polite"></p>
+<div id="tip" aria-hidden="true"></div>
+<script>
+(() => {
+'use strict';
+
+const PATHS = {
+  check: '<polyline points="4 12.5 9.5 18 20 6.5"/>',
+  dot: '<circle cx="12" cy="12" r="4.5"/>',
+  spin: '<path d="M12 3a9 9 0 1 0 9 9"/>',
+  warn: '<path d="M12 3.5 2.5 20.5h19z"/><path d="M12 10v4.5"/><path d="M12 17.6v.1"/>',
+  err: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5V13"/><path d="M12 16.4v.1"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><path d="M12 7.6v.1"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.6 2.6 3.9 5.6 3.9 9s-1.3 6.4-3.9 9c-2.6-2.6-3.9-5.6-3.9-9S9.4 5.6 12 3z"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.4 2.4c-.7.3-1 .8-1 1.6v.3"/><path d="M12 16.6v.1"/>',
+  term: '<polyline points="5 7.5 9.5 12 5 16.5"/><path d="M12 17h7"/>',
+  folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h3.8l2 2h7.2a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
+  ext: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18.5 14v4.5a1.5 1.5 0 0 1-1.5 1.5H5.5A1.5 1.5 0 0 1 4 18.5V7a1.5 1.5 0 0 1 1.5-1.5H10"/>',
+  copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>',
+  chev: '<polyline points="6 9.5 12 15.5 18 9.5"/>',
+  sliders: '<path d="M4 7h16"/><path d="M4 17h16"/><circle cx="9" cy="7" r="2.2" style="fill:var(--bg)"/><circle cx="15" cy="17" r="2.2" style="fill:var(--bg)"/>',
+  close: '<path d="M6 6l12 12"/><path d="M18 6 6 18"/>'
+};
+const icon = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${PATHS[name]}</svg>`;
+const GLYPH = { ok: ['check', 'ok'], run: ['spin', 'run spin'], wait: ['dot', 'wait'], warn: ['warn', 'warn'], err: ['err', 'err'] };
+const glyph = s => { const g = GLYPH[s] || GLYPH.wait; return icon(g[0], g[1]); };
+
+const T = {
+  ko: {
+    title: 'Agent Bridge 설치', steps: '설치 단계', st_select: '선택', st_install: '설치', st_register: '등록',
+    tip_lang: 'Language · 언어', tip_help: '도움말', tip_log: '설치 기록', tip_folder: '설치 폴더 열기',
+    rehearsal: '시연 모드 · 실제 채팅에는 아무것도 보내지 않아요', loading: '이 PC를 확인하는 중',
+    sel_h: '어떤 앱끼리 일을 주고받을까요?', sel_sub: '두 개 이상 고르세요. 나중에 이 창에서 더하거나 뺄 수 있어요.',
+    app_codex: 'Codex', sub_codex: 'ChatGPT', app_claude: 'Claude', sub_claude: 'Claude Code', app_gemini: 'Gemini', sub_gemini: 'Antigravity',
+    found: '찾음', ver_tip: '버전 {v}', missing: '없음', get: '받기', tip_get: '공식 내려받기 페이지 열기',
+    sk_here: '이 폴더로 설치됨', sk_elsewhere: '다른 폴더에 설치됨', sk_modified: '고친 스킬 파일 있음',
+    note_elsewhere: '설치하면 이 폴더로 바꿔요. 원래 스킬은 백업해요. 지금 가리키는 폴더:',
+    note_modified: '고친 스킬 파일이 있어요. 설치하면 바꾸고, 원래 파일은 백업해요.',
+    note_missing: '이 PC에서 찾지 못했어요. 앱을 설치한 뒤에 쓸 수 있어요.',
+    ready_ok: '설치할 준비가 됐어요', chk_folder: '설치 폴더', chk_state: '등록 폴더',
+    os_bad: '{label}에서는 설치할 수 없어요(Windows x64 필요).',
+    folder_temp: '임시 폴더에서 열었어요. 압축을 계속 둘 폴더에 푼 뒤 Setup을 다시 실행하세요.',
+    folder_downloads: '다운로드 폴더는 정리될 수 있어요. 계속 둘 폴더를 권해요.',
+    need_two: '앱을 두 개 이상 고르세요', cta_install: '설치',
+    ins_h: '설치하는 중', ins_h_done: '설치를 마쳤어요', ins_h_fail: '설치를 멈췄어요',
+    upd_h: '업데이트하는 중', upd_h_done: '업데이트를 마쳤어요', upd_h_fail: '업데이트를 멈췄어요',
+    re_h: '다시 설치하는 중', re_h_done: '다시 설치를 마쳤어요', re_h_fail: '다시 설치를 멈췄어요',
+    s_prepare: '필요한 파일 확인', s_skills: '앱마다 스킬 설치', s_config: '등록 파일 준비', s_receipt: '설치 기록 남기기',
+    fail_generic: '이 단계에서 멈췄어요. 기록을 확인하고 다시 시도하세요. 앞 단계는 다시 하지 않아요.',
+    fail_conflict: '다른 폴더를 가리키거나 고친 스킬 파일이 있어 멈췄어요. 아무것도 바꾸지 않았어요.',
+    fail_conflict_update: '고친 스킬 파일이 있어 멈췄어요. 아무것도 바꾸지 않았어요. 바꾸려면 관리 화면의 고급에서 ‘다시 설치’를 쓰세요(원래 파일은 백업해요).',
+    fail_locked: '다른 설치 창이 작업 중이에요. 그 창을 닫고 다시 시도하세요.',
+    retry: '다시 시도', show_log: '기록 보기', hide_log: '기록 닫기', log_h: '설치 기록', log_empty: '아직 기록이 없어요',
+    cta_to_register: '등록하기', back_manage: '관리 화면으로',
+    reg_h: '앱마다 채팅을 등록하세요', reg_sub: '앱마다 새 채팅을 열고 아래 문장을 보내세요. 등록되면 여기에 바로 보여요.',
+    reg_phrase: '에이전트 브리지에 이 채팅을 등록해줘',
+    reg_restart: '문장을 알아듣지 못하면 그 앱을 다시 시작한 뒤 새 채팅에서 다시 보내세요.',
+    reg_done: '등록됨', reg_waiting: '기다리는 중',
+    test_h: '연결 시험', test_note: '앱 쌍마다 신호를 한 번 보내요. 받는 채팅이 짧게 한 번 답해요(모델 사용량이 조금 들어요).',
+    test_need: '두 앱 이상 등록하면 시험할 수 있어요', cta_test: '연결 시험', testing: '시험하는 중', retest: '다시 시험',
+    test_ok: '연결됐어요', test_failed: '답이 오지 않은 쌍이 있어요. 그 앱의 등록한 채팅이 열려 있는지 확인하고 다시 시험하세요.',
+    pair_sent: '보냄', pair_answered: '답함', pair_failed: '답 없음', later: '나중에',
+    done_h: '준비됐어요', done_tested: '연결 시험을 통과했어요', done_registered: '등록된 채팅 {n}개',
+    done_later: '등록은 이 창을 다시 열어 언제든 할 수 있어요.', register_now: '지금 등록하기',
+    next_h: '앱마다', next_registered: '등록됨 · 바로 쓸 수 있어요', next_unregistered: '새 채팅에서 등록 문장 보내기',
+    out_replace: '이전 스킬은 백업해 뒀어요', out_same: '이미 이 폴더로 설치돼 있었어요',
+    try_h: '첫 요청 예', try_from: '{app} 채팅에서 말해 보세요',
+    try_codex: 'Codex 채팅에 테스트가 실패하는 원인 찾기를 맡기고 결과를 받아 줘',
+    try_gemini: 'Gemini 채팅에 README 소개 문구 다듬기를 맡기고 결과를 받아 줘',
+    try_claude: 'Claude 채팅에 이 변경의 코드 리뷰를 맡기고 결과를 받아 줘',
+    copy: '복사', copied: '복사했어요', not_sent: '시연이라 실제 채팅에는 보내지 않았어요.', cta_close: '닫기',
+    man_installed: '버전 {v} 설치됨', man_reg: '등록된 채팅 {n}개', man_reg_none: '등록된 채팅 없음', reregister: '등록 다시 하기',
+    upd_notice: '새 버전이 있어요 · {from} → {to}', upd_refresh: '스킬 파일을 새 내용으로 맞출 수 있어요', cta_update: '업데이트',
+    apps_h: '앱', m_on: '설치됨', m_added: '추가됨 · 새 채팅부터 적용돼요', m_removed: '뺐어요 · 원래 파일은 백업해 뒀어요',
+    m_updated: '새로 맞췄어요', m_error: '바꾸지 못했어요',
+    remove_q: '{app}에서 에이전트 브리지 스킬을 뺄까요? 원래 파일은 백업해요.', remove: '빼기', cancel: '취소',
+    keep_two: '앱이 두 개 이상 남아야 해요. 다른 앱을 먼저 켜거나, 고급의 ‘스킬 모두 제거’를 쓰세요.',
+    replace_q_elsewhere: '{app} 스킬이 다른 폴더를 가리켜요. 이 폴더로 바꿀까요? 원래 파일은 백업해요.',
+    replace_q_modified: '{app}에 고친 스킬 파일이 있어요. 바꿀까요? 원래 파일은 백업해요.', replace: '바꾸기',
+    adv: '고급', adv_reinstall: '다시 설치', adv_uninstall: '스킬 모두 제거',
+    uninstall_q: '모든 앱에서 에이전트 브리지 스킬을 지울까요? 원래 파일은 백업하고, 등록과 메시지 기록은 남겨요.', uninstall: '지우기',
+    help_h: '도움말', help_1: 'Windows x64와, Codex·Claude·Antigravity 중 두 앱 이상이 필요해요.',
+    help_2: '설치 폴더는 계속 둘 곳에 두세요. 옮겼다면 이 창을 다시 열어 다시 설치하세요.',
+    help_3: '앱은 나중에 이 창에서 더하거나 뺄 수 있어요.', help_4: 'AI에게 설치를 맡길 때는 콘솔 설치를 써요.',
+    closed_h: '설치 창을 닫았어요', closed: '이 창을 닫아도 돼요. 다시 열려면 Setup을 실행하세요.',
+    lost: '설치 프로그램과 연결이 끊겼어요. Setup을 다시 실행하세요.',
+    err_token: '설치 창 확인에 실패했어요. Setup을 다시 실행하세요.', err_not_now: '지금은 할 수 없는 동작이에요. 화면을 새로 맞췄어요.',
+    err_blocked: '이 PC 상태로는 설치할 수 없어요.', err_needs_two: '앱이 두 개 이상 있어야 해요.',
+    err_locked: '다른 설치 창이 작업 중이에요. 그 창을 닫고 다시 시도하세요.', err_other: '요청을 처리하지 못했어요({code}).',
+    sr_ok: '완료', sr_run: '진행 중', sr_wait: '대기', sr_err: '실패', sr_to: '에서', sr_registered: '{app} 등록됨', close: '닫기'
+  },
+  en: {
+    title: 'Agent Bridge Setup', steps: 'Setup steps', st_select: 'Choose', st_install: 'Install', st_register: 'Register',
+    tip_lang: '언어 · Language', tip_help: 'Help', tip_log: 'Install log', tip_folder: 'Open install folder',
+    rehearsal: 'Rehearsal mode · nothing is sent to real chats', loading: 'Checking this PC',
+    sel_h: 'Which apps should pass work to each other?', sel_sub: 'Pick two or more. You can add or remove apps here later.',
+    app_codex: 'Codex', sub_codex: 'ChatGPT', app_claude: 'Claude', sub_claude: 'Claude Code', app_gemini: 'Gemini', sub_gemini: 'Antigravity',
+    found: 'Found', ver_tip: 'Version {v}', missing: 'Not installed', get: 'Get', tip_get: 'Open the official download page',
+    sk_here: 'Installed for this folder', sk_elsewhere: 'Installed for another folder', sk_modified: 'Edited skill files',
+    note_elsewhere: 'Installing switches it to this folder and backs up the old skill. It now points to:',
+    note_modified: 'Some skill files were edited. Installing replaces them and backs up the originals.',
+    note_missing: 'Not found on this PC. It works once the app is installed.',
+    ready_ok: 'Ready to install', chk_folder: 'Install folder', chk_state: 'Registration folder',
+    os_bad: 'Setup cannot run on {label} (needs Windows x64).',
+    folder_temp: 'This runs from a temporary folder. Extract the ZIP to a folder you keep and run Setup again.',
+    folder_downloads: 'The Downloads folder may be cleaned up. A folder you keep is better.',
+    need_two: 'Choose two or more apps', cta_install: 'Install',
+    ins_h: 'Installing', ins_h_done: 'Installed', ins_h_fail: 'Setup stopped',
+    upd_h: 'Updating', upd_h_done: 'Updated', upd_h_fail: 'Update stopped',
+    re_h: 'Reinstalling', re_h_done: 'Reinstalled', re_h_fail: 'Reinstall stopped',
+    s_prepare: 'Check the files', s_skills: 'Install the skill in each app', s_config: 'Prepare the registration file', s_receipt: 'Save the install record',
+    fail_generic: 'Setup stopped at this step. Check the log and try again; finished steps are not repeated.',
+    fail_conflict: 'A skill points to another folder or was edited, so Setup stopped. Nothing was changed.',
+    fail_conflict_update: 'Some skill files were edited, so the update stopped. Nothing was changed. To replace them, use Reinstall under Advanced on the manage screen (the originals are backed up).',
+    fail_locked: 'Another Setup window is working. Close it and try again.',
+    retry: 'Try again', show_log: 'Show log', hide_log: 'Hide log', log_h: 'Install log', log_empty: 'Nothing logged yet',
+    cta_to_register: 'Register', back_manage: 'Back to manage',
+    reg_h: 'Register a chat in each app', reg_sub: 'Open a new chat in each app and send the sentence below. Each one shows up here as soon as it registers.',
+    // The skill and the README use the Korean sentence; English shows a gloss beside it.
+    reg_phrase: '에이전트 브리지에 이 채팅을 등록해줘', reg_gloss: '(register this chat with the agent bridge)',
+    reg_restart: 'If a chat doesn’t recognize it, restart that app and send it again in a new chat.',
+    reg_done: 'Registered', reg_waiting: 'Waiting',
+    test_h: 'Connection test', test_note: 'Sends one signal per app pair. Each receiving chat answers once briefly (a little model usage).',
+    test_need: 'Register two or more apps to test', cta_test: 'Test connection', testing: 'Testing', retest: 'Test again',
+    test_ok: 'Connected', test_failed: 'Some pairs didn’t answer. Check that the registered chat is open in that app and test again.',
+    pair_sent: 'Sent', pair_answered: 'Answered', pair_failed: 'No answer', later: 'Later',
+    done_h: 'All set', done_tested: 'Connection test passed', done_registered: '{n} chats registered',
+    done_later: 'Open this window again any time to register chats.', register_now: 'Register now',
+    next_h: 'In each app', next_registered: 'Registered · ready to use', next_unregistered: 'Send the sentence in a new chat',
+    out_replace: 'The old skill was backed up', out_same: 'Already installed for this folder',
+    try_h: 'Try asking', try_from: 'Say it in the {app} chat',
+    try_codex: 'Ask the Codex chat to find why the tests fail, and bring back the result',
+    try_gemini: 'Ask the Gemini chat to polish the README introduction, and bring back the result',
+    try_claude: 'Ask the Claude chat to review this change, and bring back the result',
+    copy: 'Copy', copied: 'Copied', not_sent: 'This was a rehearsal; nothing was sent to real chats.', cta_close: 'Close',
+    man_installed: 'Version {v} installed', man_reg: '{n} chats registered', man_reg_none: 'No chats registered', reregister: 'Register again',
+    upd_notice: 'A new version is available · {from} → {to}', upd_refresh: 'Skill files can be brought up to date', cta_update: 'Update',
+    apps_h: 'Apps', m_on: 'Installed', m_added: 'Added · applies from new chats', m_removed: 'Removed · originals backed up',
+    m_updated: 'Brought up to date', m_error: 'Couldn’t change it',
+    remove_q: 'Remove the Agent Bridge skill from {app}? The files are backed up.', remove: 'Remove', cancel: 'Cancel',
+    keep_two: 'At least two apps must stay. Turn on another app first, or use Remove all skills under Advanced.',
+    replace_q_elsewhere: '{app}’s skill points to another folder. Switch it to this folder? The old files are backed up.',
+    replace_q_modified: '{app} has edited skill files. Replace them? The originals are backed up.', replace: 'Replace',
+    adv: 'Advanced', adv_reinstall: 'Reinstall', adv_uninstall: 'Remove all skills',
+    uninstall_q: 'Remove the Agent Bridge skill from every app? The files are backed up; registrations and message history stay.', uninstall: 'Remove all',
+    help_h: 'Help', help_1: 'Needs Windows x64 and two or more of Codex, Claude and Antigravity.',
+    help_2: 'Keep the install folder where it is. If you moved it, open this window again and reinstall.',
+    help_3: 'You can add or remove apps here later.', help_4: 'When an AI installs it for you, use the console setup.',
+    closed_h: 'Setup closed', closed: 'You can close this window. Run Setup to open it again.',
+    lost: 'Lost the connection to Setup. Run Setup again.',
+    err_token: 'This window couldn’t be verified. Run Setup again.', err_not_now: 'That can’t be done right now. The screen was refreshed.',
+    err_blocked: 'Setup can’t run in this PC’s current state.', err_needs_two: 'At least two apps are needed.',
+    err_locked: 'Another Setup window is working. Close it and try again.', err_other: 'Couldn’t complete the request ({code}).',
+    sr_ok: 'done', sr_run: 'in progress', sr_wait: 'waiting', sr_err: 'failed', sr_to: 'to', sr_registered: '{app} registered', close: 'Close'
+  }
+};
+
+const APPS = ['codex', 'claude', 'gemini'];
+const CONFLICTS = ['elsewhere', 'modified'];
+const $ = selector => document.querySelector(selector);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const UI = { lang: null, helpOpen: false, logOpen: false, readyOpen: false, advOpen: false, picks: null, copied: null, confirm: null, confirmReplace: null, confirmUninstall: false, keepTwo: null, pending: false, error: null, lost: false, closed: false };
+let SV = null;
+let lastKey = '';
+let lastPhase = null;
+
+const t = (key, vars) => {
+  let s = T[UI.lang || 'ko'][key] ?? T.ko[key] ?? key;
+  if (vars) for (const [k, v] of Object.entries(vars)) s = s.split('{' + k + '}').join(String(v));
+  return s;
+};
+const appName = k => t('app_' + k);
+const appTip = a => [a.version ? t('ver_tip', { v: a.version }) : '', a.path || ''].filter(Boolean).join(' · ');
+const appIcon = k => {
+  const a = appOf(k);
+  if (!a.installed || typeof a.icon !== 'string' || !a.icon.startsWith('data:image/')) return '';
+  const tip = appTip(a);
+  return `<img class="app-icon" src="${esc(a.icon)}" alt="" width="20" height="20" aria-hidden="true"${tip ? ` data-tip="${esc(tip)}"` : ''}>`;
+};
+// The real space keeps "Codex ChatGPT" apart for screen readers (the label is the control's name).
+const appLabel = (k, id = '') => `<span class="app-head">${appIcon(k)}<span class="name"${id ? ` id="${id}"` : ''}>${esc(appName(k))} <span class="sub">${esc(t('sub_' + k))}</span></span></span>`;
+const announce = msg => { const live = $('#live'); live.textContent = ''; setTimeout(() => { live.textContent = msg; }, 30); };
+const appOf = k => (SV && SV.detect && SV.detect.apps && SV.detect.apps[k]) || {};
+const skillOf = k => appOf(k).skill || { state: 'none', root: null };
+const installedList = () => {
+  const list = (SV.detect && SV.detect.installedApps) || [];
+  return list.length ? list : (SV.picks || []);
+};
+
+/* The token comes in the URL fragment once and is then kept for this tab only. */
+const token = (() => {
+  const fromHash = new URLSearchParams(location.hash.slice(1)).get('t');
+  if (fromHash) {
+    try { sessionStorage.setItem('setup-token', fromHash); } catch (error) { /* storage may be blocked */ }
+    history.replaceState(null, '', location.pathname);
+    return fromHash;
+  }
+  try { return sessionStorage.getItem('setup-token'); } catch (error) { return null; }
+})();
+
+async function api(pathname, body) {
+  const headers = { 'X-Setup-Token': token || '' };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(pathname, { method: body === undefined ? 'GET' : 'POST', headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store' });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(Error(data.message || data.error || String(response.status)), { code: data.error || String(response.status) });
+  return data;
+}
+
+/* One fixed action at a time. Focus returns to the control that started it. */
+async function act(name, body = {}) {
+  const keep = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : null;
+  UI.pending = true; UI.error = null; draw(true);
+  let result;
+  try {
+    const data = await api('/api/' + name, body);
+    result = { ok: true, data };
+  } catch (error) {
+    if (error.code === undefined) { UI.lost = true; result = { ok: false, code: 'lost' }; }
+    else {
+      result = { ok: false, code: error.code };
+      if (error.code !== 'needs-confirmation') { UI.error = { code: error.code, message: error.message }; announce(errorText(UI.error)); }
+    }
+  }
+  await poll(true);
+  UI.pending = false;
+  draw(true);
+  const active = document.activeElement;
+  if (keep && (!active || active === document.body)) {
+    const el = document.querySelector(`[data-k="${keep}"]`);
+    if (el && !el.disabled) el.focus({ preventScroll: true });
+  }
+  return result;
+}
+
+function defaultPicks() {
+  return APPS.filter(k => appOf(k).installed && ['none', 'here'].includes(skillOf(k).state));
+}
+
+async function poll(force) {
+  if (UI.closed) return;
+  try {
+    const next = await api('/api/state');
+    if (!UI.lang) UI.lang = String(next.locale || '').toLowerCase().startsWith('ko') ? 'ko' : 'en';
+    announceChanges(SV, next);
+    SV = next;
+    UI.lost = false;
+    if (!UI.picks) UI.picks = defaultPicks();
+  } catch (error) { UI.lost = true; }
+  draw(force);
+}
+
+/* Live changes the screen shows are also spoken once (no live roles in redrawn markup). */
+function announceChanges(prev, next) {
+  if (!prev || !next || !next.detect) return;
+  const pr = prev.run; const nr = next.run;
+  if (nr && nr.done && !(pr && pr.done)) announce(runHeading(nr));
+  if (nr && nr.failed && !(pr && pr.failed)) announce(runHeading(nr));
+  for (const k of APPS) {
+    const was = prev.detect && prev.detect.apps && prev.detect.apps[k] && prev.detect.apps[k].registered;
+    if (next.detect.apps && next.detect.apps[k] && next.detect.apps[k].registered && !was) announce(t('sr_registered', { app: appName(k) }));
+  }
+  const ps = prev.register && prev.register.test && prev.register.test.status;
+  const ns = next.register && next.register.test && next.register.test.status;
+  if (ns && ns !== ps && ns !== 'running') announce(ns === 'ok' ? t('test_ok') : t('test_failed'));
+}
+
+/* ---------- pieces ---------- */
+const statusLine = (s, text) => `<p class="ready-line">${glyph(s)}<span>${text}</span></p>`;
+const ERR_KEYS = { token: 'err_token', host: 'err_token', origin: 'err_token', 'not-now': 'err_not_now', blocked: 'err_blocked', 'needs-two-apps': 'err_needs_two', locked: 'err_locked' };
+function errorText(e) { return ERR_KEYS[e.code] ? t(ERR_KEYS[e.code]) : t('err_other', { code: e.code }); }
+function errorLine() {
+  if (!UI.error) return '';
+  const raw = !ERR_KEYS[UI.error.code] && UI.error.message && UI.error.message !== UI.error.code ? `<p class="mono">${esc(UI.error.message)}</p>` : '';
+  return `<div class="error">${icon('err', 'err')}<div><p>${esc(errorText(UI.error))}</p>${raw}</div></div>`;
+}
+const getLink = k => `<button type="button" class="text-btn" data-act="open-link" data-app="${k}" data-k="get-${k}" data-tip="${esc(t('tip_get'))}">${t('get')} ${icon('ext')}</button>`;
+function copyBtn(which) {
+  const done = UI.copied === which;
+  return `<button type="button" class="icon-btn" data-act="copy" data-which="${which}" data-k="copy-${which}" aria-label="${esc(t('copy'))}" data-tip="${esc(done ? t('copied') : t('copy'))}">${icon(done ? 'check' : 'copy', done ? 'ok' : '')}</button>${done ? `<span class="hint">${t('copied')}</span>` : ''}`;
+}
+function runHeading(run) {
+  const base = run.kind === 'update' ? 'upd' : run.kind === 'reinstall' ? 're' : 'ins';
+  return t(base + (run.failed ? '_h_fail' : run.done ? '_h_done' : '_h'));
+}
+function logBlock() {
+  const lines = (SV && SV.log) || [];
+  return `<section class="log-wrap"><h2 class="mini">${t('log_h')}</h2><pre class="log" tabindex="0" data-k="log">${lines.length ? esc(lines.join('\n')) : esc(t('log_empty'))}</pre></section>`;
+}
+function tryExample(apps) {
+  const target = apps.includes('codex') ? 'codex' : apps.includes('gemini') ? 'gemini' : 'claude';
+  const from = apps.find(k => k !== target) || APPS.find(k => k !== target);
+  return { from, text: t('try_' + target) };
+}
+
+/* ---------- views ---------- */
+function vSelect() {
+  const d = SV.detect || {};
+  const os = d.os || { ok: true, label: '' };
+  const folder = d.folder || { path: SV.installRoot, warn: null };
+  const blocked = !os.ok || folder.warn === 'temp';
+  const canInstall = !blocked && !UI.pending && UI.picks.length >= 2;
+  const rows = APPS.map(k => {
+    const a = appOf(k);
+    const sk = skillOf(k);
+    const picked = UI.picks.includes(k);
+    let state;
+    if (!a.installed) state = `<span class="faint">${t('missing')}</span>${getLink(k)}`;
+    else if (sk.state === 'here') state = `${icon('check', 'ok')}<span>${t('sk_here')}</span>`;
+    else if (sk.state === 'elsewhere') state = `${icon('warn', 'warn')}<span${sk.root ? ` data-tip="${esc(sk.root)}"` : ''}>${t('sk_elsewhere')}</span>`;
+    else if (sk.state === 'modified') state = `${icon('warn', 'warn')}<span>${t('sk_modified')}</span>`;
+    else { const tip = appTip(a); state = `${icon('check', 'ok')}<span${tip ? ` data-tip="${esc(tip)}"` : ''}>${t('found')}</span>`; }
+    // What installing will change for this app, said before the button is pressed.
+    const notes = [];
+    if (picked && !a.installed) notes.push(esc(t('note_missing')));
+    if (picked && sk.state === 'elsewhere') notes.push(esc(t('note_elsewhere')) + (sk.root ? `<span class="mono">${esc(sk.root)}</span>` : ''));
+    if (picked && sk.state === 'modified') notes.push(esc(t('note_modified')));
+    return `<li><div class="row"><label class="pick"><input type="checkbox" data-act="pick" data-app="${k}" data-k="pick-${k}" ${picked ? 'checked' : ''} ${UI.pending ? 'disabled' : ''}>${appLabel(k)}</label><span class="state">${state}</span></div>${notes.map(n => `<p class="note">${n}</p>`).join('')}</li>`;
+  }).join('');
+  let ready;
+  if (!os.ok) ready = statusLine('err', esc(t('os_bad', { label: os.label || '?' })));
+  else if (folder.warn === 'temp') ready = statusLine('err', esc(t('folder_temp')));
+  else ready = `<button type="button" class="disclosure" data-act="ready" data-k="ready" aria-expanded="${UI.readyOpen}">${icon('check', 'ok')}<span>${t('ready_ok')}</span>${icon('chev', 'chev')}</button>`;
+  const downloads = folder.warn === 'downloads' ? statusLine('warn', esc(t('folder_downloads'))) : '';
+  const node = d.node && d.node.version ? `<li>${icon('check', 'ok')}<span>Node ${esc(d.node.version)}</span></li>` : '';
+  const stateRow = SV.stateRoot && SV.stateRoot !== (folder.path || SV.installRoot)
+    ? `<li>${icon('check', 'ok')}<span>${t('chk_state')}</span><span class="mono">${esc(SV.stateRoot)}</span></li>` : '';
+  const appPaths = APPS.filter(k => appOf(k).installed && appOf(k).path)
+    .map(k => `<li>${icon('check', 'ok')}<span>${esc(appName(k))}</span><span class="mono">${esc(appOf(k).path)}</span></li>`).join('');
+  const details = !blocked && UI.readyOpen ? `<ul class="details">
+      <li>${icon('check', 'ok')}<span>${esc(os.label)}</span></li>${node}
+      <li>${icon('check', 'ok')}<span>${t('chk_folder')}</span><span class="mono">${esc(folder.path || SV.installRoot)}</span></li>${stateRow}${appPaths}</ul>` : '';
+  const hint = !blocked && UI.picks.length < 2 ? `<span class="hint" id="need-two">${t('need_two')}</span>` : '';
+  return `<h1>${t('sel_h')}</h1><p class="lede">${t('sel_sub')}</p>
+    <ul class="rows">${rows}</ul>
+    <div class="ready">${ready}${downloads}${details}</div>${errorLine()}
+    <div class="actions">${hint}<button type="button" class="primary" data-act="install" data-k="cta" ${canInstall ? '' : 'disabled'}${hint ? ' aria-describedby="need-two"' : ''}>${t('cta_install')}</button></div>`;
+}
+
+function vInstall() {
+  const run = SV.run;
+  if (!run) return statusLine('run', t('loading'));
+  const heading = runHeading(run);
+  const names = (run.kind === 'install' ? SV.picks : installedList()) || [];
+  const rows = (run.steps || []).map(step => {
+    const extra = step.key === 's_skills' && names.length ? ` <span class="faint">${names.map(appName).map(esc).join(', ')}</span>` : '';
+    return `<li class="step ${step.status}"><div class="row">${glyph(step.status)}<span class="label">${t(step.key)}${extra}</span><span class="sr-only">${t('sr_' + step.status)}</span></div></li>`;
+  }).join('');
+  const e = run.error;
+  const code = e && typeof e === 'object' ? e.code : '';
+  const message = typeof e === 'string' ? e : e && e.message;
+  const conflict = code === 'needs-confirmation' || code === 'conflict';
+  const reason = code === 'locked' ? t('fail_locked') : conflict ? t(run.kind === 'update' ? 'fail_conflict_update' : 'fail_conflict') : t('fail_generic');
+  const error = run.failed ? `<div class="error">${icon('err', 'err')}<div><p>${esc(reason)}</p>${message ? `<p class="mono">${esc(message)}</p>` : ''}</div></div>` : '';
+  const back = run.kind !== 'install' ? `<button type="button" class="text-btn" data-act="to-manage" data-k="back" ${UI.pending ? 'disabled' : ''}>${t('back_manage')}</button>` : '';
+  let actions = '';
+  if (run.failed) actions = `${back}<button type="button" class="text-btn" data-act="log" data-k="log-inline" aria-expanded="${UI.logOpen}">${t(UI.logOpen ? 'hide_log' : 'show_log')}</button><button type="button" class="primary" data-act="retry" data-k="cta" ${UI.pending ? 'disabled' : ''}>${t('retry')}</button>`;
+  else if (run.done) actions = run.kind === 'install'
+    ? `<button type="button" class="primary" data-act="to-register" data-k="cta" ${UI.pending ? 'disabled' : ''}>${t('cta_to_register')}</button>`
+    : `<button type="button" class="primary" data-act="to-manage" data-k="cta" ${UI.pending ? 'disabled' : ''}>${t('back_manage')}</button>`;
+  const pct = Math.max(0, Math.min(100, Number(run.pct) || 0));
+  return `<h1>${heading}</h1>
+    <div class="progress" role="progressbar" aria-label="${esc(heading)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>
+    <ol class="steplist">${rows}</ol>${error}${errorLine()}
+    <div class="actions">${actions}</div>`;
+}
+
+function vRegister() {
+  const reg = SV.register || { apps: installedList(), returnTo: 'done', test: null };
+  const apps = reg.apps && reg.apps.length ? reg.apps : installedList();
+  const registered = apps.filter(k => appOf(k).registered);
+  const rows = apps.map(k => {
+    const a = appOf(k);
+    const title = a.chat && a.chat.title ? ` <span aria-hidden="true">·</span> <span class="chat" data-tip="${esc(a.chat.title)}">${esc(a.chat.title)}</span>` : '';
+    const right = a.registered ? `<span class="state">${t('reg_done')}${title}</span>` : `<span class="state faint">${t('reg_waiting')}</span>`;
+    return `<li class="step ${a.registered ? 'ok' : 'wait'}"><div class="row">${glyph(a.registered ? 'ok' : 'wait')}${appLabel(k)}${right}</div></li>`;
+  }).join('');
+  const test = reg.test;
+  const pairs = test && test.pairs && test.pairs.length ? `<ol class="steplist">${test.pairs.map(p => {
+    const s = p.state === 'answered' ? 'ok' : p.state === 'failed' ? 'err' : 'run';
+    return `<li class="step ${s}"><div class="row">${glyph(s)}<span class="label">${esc(appName(p.from))} <span aria-hidden="true">→</span><span class="sr-only">${t('sr_to')}</span> ${esc(appName(p.to))}</span><span class="state">${t('pair_' + p.state)}</span></div></li>`;
+  }).join('')}</ol>` : '';
+  let status = '';
+  if (test && test.status === 'ok') status = `<p class="okline">${icon('check', 'ok')}<span>${t('test_ok')}</span></p>`;
+  else if (test && test.status === 'failed') status = `<div class="error">${icon('err', 'err')}<div><p>${t('test_failed')}</p></div></div>`;
+  const running = Boolean(test && test.status === 'running');
+  const passed = Boolean(test && test.status === 'ok');
+  const canTest = registered.length >= 2 && !running && !passed && !UI.pending;
+  const hint = registered.length < 2 ? `<span class="hint" id="test-need">${t('test_need')}</span>` : '';
+  const label = running ? icon('spin', 'spin') + t('testing') : test && test.status === 'failed' ? t('retest') : t('cta_test');
+  return `<h1>${t('reg_h')}</h1><p class="lede">${t('reg_sub')}</p>
+    <p class="prompt"><q lang="ko">${esc(t('reg_phrase'))}</q>${copyBtn('phrase')}</p>${UI.lang === 'en' ? `<p class="hint tight">${t('reg_gloss')}</p>` : ''}
+    <p class="hint tight">${t('reg_restart')}</p>
+    <section class="block"><ul class="rows">${rows}</ul></section>
+    <section class="block"><h2 class="mini">${t('test_h')}</h2><p class="hint tight">${t('test_note')}</p>${pairs}${status}</section>${errorLine()}
+    <div class="actions"><button type="button" class="text-btn" data-act="later" data-k="later" ${UI.pending ? 'disabled' : ''}>${t(reg.returnTo === 'manage' ? 'back_manage' : 'later')}</button>${hint}<button type="button" class="primary" data-act="selftest" data-k="cta" ${canTest ? '' : 'disabled'}${hint ? ' aria-describedby="test-need"' : ''}>${label}</button></div>`;
+}
+
+function vDone() {
+  const apps = installedList();
+  const registered = apps.filter(k => appOf(k).registered);
+  const tested = Boolean(SV.register && SV.register.test && SV.register.test.status === 'ok');
+  const status = registered.length >= 2
+    ? `<p class="okline gap">${icon('check', 'ok')}<span>${tested ? t('done_tested') : esc(t('done_registered', { n: registered.length }))}</span></p>`
+    : `<p class="lede">${t('done_later')} <button type="button" class="text-btn" data-act="to-register" data-k="register-now" ${UI.pending ? 'disabled' : ''}>${t('register_now')}</button></p>`;
+  const rows = apps.map(k => {
+    const a = appOf(k);
+    const o = SV.outcomes && SV.outcomes[k];
+    const sfx = o && o.code === 'replace' ? t('out_replace') : o && o.code === 'same' ? t('out_same') : '';
+    const line = a.registered ? `${icon('check', 'ok')}<span>${t('next_registered')}</span>` : `${icon('dot', 'wait')}<span>${t('next_unregistered')}</span>`;
+    return `<li class="row">${appLabel(k)}<span class="next"><span class="line">${line}</span>${sfx ? `<span class="sfx">${sfx}</span>` : ''}</span></li>`;
+  }).join('');
+  const ex = tryExample(apps);
+  const rehearsal = SV.rehearsal ? `<p class="hint">${t('not_sent')}</p>` : '';
+  return `<h1>${t('done_h')}</h1>${status}
+    <section><h2 class="mini">${t('next_h')}</h2><ul class="rows">${rows}</ul></section>
+    <section class="block"><h2 class="mini">${t('try_h')}</h2><p class="prompt"><q>${esc(ex.text)}</q>${copyBtn('try')}</p><p class="hint tight">${esc(t('try_from', { app: appName(ex.from) }))}</p></section>${errorLine()}
+    <div class="actions">${rehearsal}<button type="button" class="primary" data-act="close" data-k="cta" ${UI.pending ? 'disabled' : ''}>${t('cta_close')}</button></div>`;
+}
+
+function vManage() {
+  const d = SV.detect || {};
+  const installed = installedList();
+  const regCount = installed.filter(k => appOf(k).registered).length;
+  const entries = (SV.manage && SV.manage.apps) || {};
+  const up = d.update || {};
+  const update = up.available ? `<div class="update"><p class="ready-line">${icon('info', 'run')}<span>${up.from && up.to && up.from !== up.to ? esc(t('upd_notice', { from: up.from, to: up.to })) : t('upd_refresh')}</span></p>
+      <button type="button" class="primary" data-act="update" data-k="update" ${UI.pending ? 'disabled' : ''}>${t('cta_update')}</button></div>` : '';
+  const rows = APPS.map(k => {
+    const entry = entries[k] || { on: installed.includes(k), note: null, error: null };
+    const a = appOf(k);
+    const sk = skillOf(k);
+    let state;
+    if (entry.note === 'added') state = `${icon('check', 'ok')}<span>${t('m_added')}</span>`;
+    else if (entry.note === 'removed') state = `<span>${t('m_removed')}</span>`;
+    else if (entry.note === 'updated') state = `${icon('check', 'ok')}<span>${t('m_updated')}</span>`;
+    else if (entry.note === 'error') state = `${icon('err', 'err')}<span>${t('m_error')}</span>`;
+    else if (entry.on) state = `${icon('check', 'ok')}<span>${t('m_on')}${a.registered ? ' · ' + t('reg_done') : ''}</span>`;
+    else if (!a.installed) state = `<span class="faint">${t('missing')}</span>${getLink(k)}`;
+    else if (sk.state === 'elsewhere') state = `${icon('warn', 'warn')}<span${sk.root ? ` data-tip="${esc(sk.root)}"` : ''}>${t('sk_elsewhere')}</span>`;
+    else if (sk.state === 'modified') state = `${icon('warn', 'warn')}<span>${t('sk_modified')}</span>`;
+    else state = `<span class="faint">${t('found')}</span>`;
+    const sw = `<button type="button" role="switch" class="switch" aria-checked="${Boolean(entry.on)}" aria-labelledby="nm-${k}" data-act="toggle" data-app="${k}" data-k="sw-${k}" ${UI.pending ? 'disabled' : ''}><span class="knob"></span></button>`;
+    let below = '';
+    if (UI.confirm === k) {
+      below = `<div class="confirm" role="group" aria-labelledby="cq-${k}"><span id="cq-${k}">${esc(t('remove_q', { app: appName(k) }))}</span>
+        <button type="button" class="danger-btn" data-act="remove-yes" data-app="${k}" data-k="rm-yes">${t('remove')}</button>
+        <button type="button" class="text-btn" data-act="remove-no" data-app="${k}" data-k="rm-no">${t('cancel')}</button></div>`;
+    } else if (UI.confirmReplace === k) {
+      const q = sk.state === 'modified' ? t('replace_q_modified', { app: appName(k) }) : t('replace_q_elsewhere', { app: appName(k) });
+      below = `<div class="confirm" role="group" aria-labelledby="cq-${k}"><span id="cq-${k}">${esc(q)}</span>
+        <button type="button" class="text-btn" data-act="replace-yes" data-app="${k}" data-k="rp-yes">${t('replace')}</button>
+        <button type="button" class="text-btn" data-act="replace-no" data-app="${k}" data-k="rp-no">${t('cancel')}</button></div>`;
+    } else if (UI.keepTwo === k) {
+      below = `<p class="note keep">${t('keep_two')}</p>`;
+    }
+    const err = entry.note === 'error' && entry.error ? `<p class="note keep"><span class="mono">${esc(entry.error)}</span></p>` : '';
+    return `<li><div class="row">${sw}${appLabel(k, 'nm-' + k)}<span class="state">${state}</span></div>${below}${err}</li>`;
+  }).join('');
+  const uninstallAsk = UI.confirmUninstall ? `<div class="confirm wide" role="group" aria-labelledby="uq"><span id="uq">${t('uninstall_q')}</span>
+      <button type="button" class="danger-btn" data-act="uninstall-yes" data-k="un-yes">${t('uninstall')}</button>
+      <button type="button" class="text-btn" data-act="uninstall-no" data-k="un-no">${t('cancel')}</button></div>` : '';
+  const adv = `<div class="adv"><button type="button" class="disclosure quiet" data-act="adv" data-k="adv" aria-expanded="${UI.advOpen}">${icon('sliders')}<span>${t('adv')}</span>${icon('chev', 'chev')}</button>
+    ${UI.advOpen ? `<ul class="adv-list"><li><button type="button" class="text-btn" data-act="reinstall" data-k="reinstall" ${UI.pending ? 'disabled' : ''}>${t('adv_reinstall')}</button></li>
+      <li><button type="button" class="text-btn danger-text" data-act="uninstall-ask" data-k="uninstall" ${UI.pending ? 'disabled' : ''}>${t('adv_uninstall')}</button></li></ul>${uninstallAsk}` : ''}</div>`;
+  return `<h1>Agent Bridge</h1>
+    <p class="status-line"><span>${esc(t('man_installed', { v: SV.version }))}</span><span aria-hidden="true">·</span><span>${regCount ? esc(t('man_reg', { n: regCount })) : t('man_reg_none')}</span><button type="button" class="text-btn" data-act="to-register" data-k="reregister" ${UI.pending ? 'disabled' : ''}>${t('reregister')}</button></p>
+    ${update}<h2 class="mini">${t('apps_h')}</h2><ul class="rows">${rows}</ul>${adv}${errorLine()}`;
+}
+
+/* ---------- chrome ---------- */
+function inSetupFlow() {
+  if (!SV) return false;
+  if (SV.phase === 'manage') return false;
+  if (SV.phase === 'install' && SV.run && SV.run.kind && SV.run.kind !== 'install') return false;
+  if (SV.phase === 'register' && SV.register && SV.register.returnTo === 'manage') return false;
+  return true;
+}
+function renderChrome() {
+  document.documentElement.lang = UI.lang || 'ko';
+  document.title = t('title');
+  $('#ver').textContent = SV ? SV.version || '' : '';
+  const banner = $('#banner');
+  banner.hidden = !SV || !SV.rehearsal;
+  banner.innerHTML = SV && SV.rehearsal ? `${icon('info', 'wait')}<span>${t('rehearsal')}</span>` : '';
+  const steps = $('#steps');
+  const flow = inSetupFlow();
+  steps.hidden = !flow;
+  steps.setAttribute('aria-label', t('steps'));
+  if (flow) {
+    const order = ['select', 'install', 'register'];
+    const current = SV.phase === 'done' ? 3 : order.indexOf(SV.phase);
+    steps.innerHTML = order.map((k, i) => {
+      const st = i < current ? 'done' : i === current ? 'cur' : 'todo';
+      const mark = st === 'done' ? icon('check', 'ok') : `<span class="num" aria-hidden="true">${i + 1}</span>`;
+      return `<li class="${st}"${st === 'cur' ? ' aria-current="step"' : ''}>${mark}<span>${t('st_' + k)}</span>${st === 'done' ? `<span class="sr-only">${t('sr_ok')}</span>` : ''}</li>`;
+    }).join('');
+  } else steps.innerHTML = '';
+  const button = (key, name, label, pressed) => `<button type="button" class="icon-btn" data-act="tool-${key}" data-k="tool-${key}" aria-label="${esc(label)}" data-tip="${esc(label)}"${pressed === null ? '' : ` aria-pressed="${pressed}"`}>${icon(name)}</button>`;
+  const hasLog = Boolean(SV && ((SV.log && SV.log.length) || SV.run));
+  $('#tools').innerHTML = [
+    button('lang', 'globe', t('tip_lang'), null),
+    button('help', 'help', t('tip_help'), UI.helpOpen),
+    hasLog ? button('log', 'term', t('tip_log'), UI.logOpen) : '',
+    SV ? button('folder', 'folder', `${t('tip_folder')} — ${SV.installRoot || ''}`, null) : ''
+  ].join('');
+  const help = $('#help');
+  help.hidden = !UI.helpOpen;
+  help.innerHTML = UI.helpOpen ? `<div class="help-head"><h2>${t('help_h')}</h2><button type="button" class="icon-btn" data-act="help-close" data-k="help-close" aria-label="${esc(t('close'))}" data-tip="${esc(t('close'))}">${icon('close')}</button></div>
+    <ul><li>${t('help_1')}</li><li>${t('help_2')}</li><li>${t('help_3')}</li><li>${t('help_4')} <span class="mono">Setup.cmd --console</span></li></ul>` : '';
+}
+function render() {
+  const focusKey = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : null;
+  const logEl = $('.log');
+  const logAtEnd = !logEl || logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 4;
+  renderChrome();
+  const view = $('#view');
+  view.dataset.phase = SV && !UI.closed ? SV.phase : '';
+  if (UI.closed) view.innerHTML = `<h1>${t('closed_h')}</h1><p class="lede">${t('closed')}</p>`;
+  else if (!SV) view.innerHTML = UI.lost ? statusLine('err', t('lost')) : statusLine('run', t('loading'));
+  else {
+    const views = { select: vSelect, install: vInstall, register: vRegister, done: vDone, manage: vManage };
+    const body = (views[SV.phase] || vSelect)();
+    view.innerHTML = (UI.lost ? statusLine('err', t('lost')) : '') + body + (UI.logOpen ? logBlock() : '');
+  }
+  const log = $('.log');
+  if (log && logAtEnd) log.scrollTop = log.scrollHeight;
+  if (focusKey) { const el = document.querySelector(`[data-k="${focusKey}"]`); if (el && !el.disabled) el.focus({ preventScroll: true }); }
+  if (tipTarget && !document.contains(tipTarget)) hideTip();
+}
+function draw(force) {
+  const phase = SV ? SV.phase : null;
+  const changed = phase !== null && lastPhase !== null && phase !== lastPhase;
+  if (changed) {
+    UI.confirm = null; UI.confirmReplace = null; UI.confirmUninstall = false; UI.keepTwo = null;
+    UI.advOpen = false; UI.readyOpen = false; UI.copied = null; UI.error = null;
+    if (phase === 'select') UI.picks = defaultPicks();
+  }
+  if (phase !== null) lastPhase = phase;
+  const key = JSON.stringify([SV, UI]);
+  if (!force && !changed && key === lastKey) return;
+  lastKey = key;
+  render();
+  if (changed) {
+    const active = document.activeElement;
+    if (!active || active === document.body || !document.contains(active)) $('#view').focus({ preventScroll: true });
+    const h = $('#view h1');
+    if (h) announce(h.textContent);
+  }
+}
+
+/* ---------- events ---------- */
+const focusKey = k => { const el = $(`[data-k="${k}"]`); if (el) el.focus(); };
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return; } catch (error) { /* fall back below */ }
+  const area = document.createElement('textarea');
+  area.value = text; area.setAttribute('readonly', ''); area.style.position = 'fixed'; area.style.opacity = '0';
+  document.body.appendChild(area); area.select();
+  try { document.execCommand('copy'); } catch (error) { /* nothing more to try */ }
+  area.remove();
+}
+document.addEventListener('click', async event => {
+  const el = event.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  const app = el.dataset.app;
+  switch (el.dataset.act) {
+    case 'tool-lang': UI.lang = UI.lang === 'ko' ? 'en' : 'ko'; draw(true); break;
+    case 'tool-help': UI.helpOpen = !UI.helpOpen; draw(true); break;
+    case 'help-close': UI.helpOpen = false; draw(true); focusKey('tool-help'); break;
+    case 'tool-log': case 'log': UI.logOpen = !UI.logOpen; draw(true); break;
+    case 'tool-folder': await act('open-folder'); break;
+    case 'open-link': await act('open-link', { app }); break;
+    case 'ready': UI.readyOpen = !UI.readyOpen; draw(true); break;
+    case 'adv': UI.advOpen = !UI.advOpen; if (!UI.advOpen) UI.confirmUninstall = false; draw(true); break;
+    case 'install': {
+      const apps = UI.picks.slice();
+      const replace = apps.filter(k => CONFLICTS.includes(skillOf(k).state));
+      await act('install', { apps, replace });
+      break;
+    }
+    case 'retry': await act('retry'); break;
+    case 'to-register': await act('phase', { to: 'register' }); break;
+    case 'to-manage': await act('phase', { to: 'manage' }); break;
+    case 'later': await act('phase', { to: 'later' }); break;
+    case 'selftest': await act('selftest'); break;
+    case 'copy': {
+      const which = el.dataset.which;
+      const text = which === 'phrase' ? t('reg_phrase') : tryExample(installedList()).text;
+      await copyText(text);
+      UI.copied = which; draw(true); announce(t('copied'));
+      setTimeout(() => { if (UI.copied === which) { UI.copied = null; draw(true); } }, 2000);
+      break;
+    }
+    case 'close': {
+      const r = await act('close');
+      if (r.ok) { UI.closed = true; draw(true); setTimeout(() => window.close(), 400); }
+      break;
+    }
+    case 'toggle': {
+      const entries = (SV.manage && SV.manage.apps) || {};
+      const on = Boolean(entries[app] && entries[app].on);
+      UI.confirm = null; UI.confirmReplace = null; UI.keepTwo = null;
+      if (on) {
+        const onCount = APPS.filter(k => entries[k] && entries[k].on).length;
+        if (onCount <= 2) { UI.keepTwo = app; draw(true); announce(t('keep_two')); }
+        else { UI.confirm = app; draw(true); focusKey('rm-no'); }
+      } else if (CONFLICTS.includes(skillOf(app).state)) {
+        UI.confirmReplace = app; draw(true); focusKey('rp-no');
+      } else {
+        const r = await act('toggle', { app, on: true });
+        if (r.code === 'needs-confirmation') { UI.confirmReplace = app; draw(true); focusKey('rp-no'); }
+      }
+      break;
+    }
+    case 'remove-yes': UI.confirm = null; await act('toggle', { app, on: false }); focusKey('sw-' + app); break;
+    case 'remove-no': UI.confirm = null; draw(true); focusKey('sw-' + app); break;
+    case 'replace-yes': UI.confirmReplace = null; await act('toggle', { app, on: true, replace: true }); focusKey('sw-' + app); break;
+    case 'replace-no': UI.confirmReplace = null; draw(true); focusKey('sw-' + app); break;
+    case 'update': await act('update'); break;
+    case 'reinstall': await act('reinstall'); break;
+    case 'uninstall-ask': UI.confirmUninstall = true; draw(true); focusKey('un-no'); break;
+    case 'uninstall-no': UI.confirmUninstall = false; draw(true); focusKey('uninstall'); break;
+    case 'uninstall-yes': UI.confirmUninstall = false; await act('uninstall', { confirm: true }); break;
+    default: break;
+  }
+});
+document.addEventListener('change', event => {
+  const el = event.target;
+  if (el.dataset.act !== 'pick') return;
+  const set = new Set(UI.picks);
+  if (el.checked) set.add(el.dataset.app); else set.delete(el.dataset.app);
+  UI.picks = APPS.filter(k => set.has(k));
+  draw(true);
+});
+
+/* Tooltips: hover, keyboard focus and touch long-press show the same name. */
+const tip = $('#tip');
+let tipTarget = null;
+let pressTimer = null;
+function showTip(el) {
+  tip.textContent = el.dataset.tip;
+  tip.classList.add('show');
+  const r = el.getBoundingClientRect();
+  const w = tip.offsetWidth; const h = tip.offsetHeight;
+  const x = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8));
+  let y = r.bottom + 6; if (y + h > innerHeight - 8) y = r.top - h - 6;
+  tip.style.left = `${x}px`; tip.style.top = `${y}px`;
+  tipTarget = el;
+}
+function hideTip() { tip.classList.remove('show'); tipTarget = null; }
+document.addEventListener('mouseover', e => { const el = e.target.closest('[data-tip]'); if (el && el.dataset.tip) showTip(el); });
+document.addEventListener('mouseout', e => { const el = e.target.closest('[data-tip]'); if (el && !el.contains(e.relatedTarget)) hideTip(); });
+document.addEventListener('focusin', e => { const el = e.target.closest('[data-tip]'); if (el && el.dataset.tip && el.matches(':focus-visible')) showTip(el); });
+document.addEventListener('focusout', () => hideTip());
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  hideTip();
+  if (UI.confirm || UI.confirmReplace) { const k = UI.confirm || UI.confirmReplace; UI.confirm = null; UI.confirmReplace = null; draw(true); focusKey('sw-' + k); return; }
+  if (UI.confirmUninstall) { UI.confirmUninstall = false; draw(true); focusKey('uninstall'); return; }
+  if (UI.helpOpen) { UI.helpOpen = false; draw(true); focusKey('tool-help'); }
+});
+document.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'touch') return;
+  const el = e.target.closest('[data-tip]');
+  if (el) pressTimer = setTimeout(() => showTip(el), 450);
+});
+document.addEventListener('pointerup', () => { clearTimeout(pressTimer); if (tipTarget) setTimeout(hideTip, 1500); });
+
+render();
+poll(true);
+setInterval(poll, 700);
+})();
+</script>
+</body>
+</html>

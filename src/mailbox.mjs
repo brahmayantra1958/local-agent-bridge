@@ -1,7 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { assertAgent, assertId } from './protocol.mjs';
+import { assertAgent, assertEndpoint, assertId } from './protocol.mjs';
 import { normalizeSession, sessionMatches } from './session-routing.mjs';
 import { withEndpointLock } from './transport-runtime.mjs';
 
@@ -44,6 +44,8 @@ export function createMailbox({ state, atomicCreate, get, receipts, receipt, lis
     if (consumerId !== undefined && !consumerIdentity(consumerId)) throw new Error('Invalid claim consumerId');
     if (resume && !consumerId) throw new Error('Resuming work requires the stored consumerId');
     const actual = session === undefined ? undefined : normalizeSession(agent, session);
+    // Within one app the chat id is what separates the recipient from the sender.
+    if (!actual && message.from === message.to) throw new Error('Name this chat with --chat ' + agent + ':<chat id> to claim a message between two chats of one app');
     if (actual && message.recipientSession && !sessionMatches(agent, actual, message.recipientSession)) {
       throw new Error('Claim session does not match intended recipient');
     }
@@ -102,7 +104,8 @@ export function createMailbox({ state, atomicCreate, get, receipts, receipt, lis
   }
 
   async function pendingRows(messages, events, { agent, session, includeBodies = true } = {}) {
-    assertAgent(agent);
+    // An external sender reads its replies here too (claim stays app-only).
+    assertEndpoint(agent);
     const actual = session === undefined ? undefined : normalizeSession(agent, session);
     const handled = completedMessageIds(await inventory(messages), events);
     return messages.filter(message => message.to === agent && !handled.has(message.id)

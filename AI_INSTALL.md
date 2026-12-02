@@ -18,7 +18,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File '<설치 폴더>\install
 
 - **연결할 앱:** 설치된 앱을 모두 연결한다. 사용자가 일부만 원하면 `-Apps codex,claude`처럼 지정한다. 두 개 이상이어야 한다.
 - **미리 보기:** `-DryRun`을 붙이면 아무것도 바꾸지 않고 계획만 보여 준다.
-- **결과 기록:** 결과는 `<설치 폴더>\.bridge\install-receipt.json`에 남는다.
+- **결과 기록:** 결과는 `<설치 폴더>\.bridge\install-receipt.json`에 남는다(Antigravity가 포함되면 로컬 브리지 사이드카도 함께 켜진다).
 
 | 종료 코드 | 뜻 | 할 일 |
 |---|---|---|
@@ -26,19 +26,19 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File '<설치 폴더>\install
 | 3 | 앱이 두 개 미만 | 사용자에게 다른 앱을 하나 더 설치하라고 안내하고 멈춘다 |
 | 1 | 충돌 또는 오류 | 같은 이름의 스킬이 이미 있으면 출력된 파일을 사용자에게 보여 준다. 바꿔도 된다고 하면 `-ReplaceSkills`로 다시 실행한다. 덮어쓴 파일은 `.bridge\skill-backups\`에 백업된다 |
 
-## 2. 채팅 등록
+## 2. 바로 쓰기 · 기본 채팅 등록(선택)
 
-스킬은 **새로 연 채팅부터** 보인다. 사용자에게 아래처럼 안내한다.
+스킬은 **새로 연 채팅부터** 보인다.
 
-1. 함께 일할 채팅을 앱마다 하나씩 새로 연다.
-2. 각 채팅에 "에이전트 브리지에 이 채팅을 등록해줘"라고 말한다.
-3. 채팅이 스킬을 찾지 못하면 `install-receipt.json`의 `next[].command`를 그 채팅에서 실행하게 한다. Codex와 Antigravity는 출력에 나온 `next` 명령을 같은 채팅에서 한 번 더 실행해야 한다.
+- **바로 쓰기(사전 등록 불필요):** 새로 연 채팅에서 받을 앱이나 채팅 제목을 말하면 `--to <앱>:<제목 또는 ID>`로 바로 보낼 수 있다.
+- **기본 채팅 지정(선택):** 앱 이름만 말했을 때(`--to <앱>`) 받을 기본 채팅을 고정하고 싶을 때만 아래처럼 안내한다.
+  1. 각 앱에서 기본으로 쓸 채팅을 새로 연다.
+  2. 그 채팅에 "에이전트 브리지에 이 채팅을 등록해줘"라고 말한다(채팅이 스킬을 찾지 못하면 `install-receipt.json`의 `next[].command`를 실행하게 하며, Codex와 Antigravity는 출력된 `next` 명령을 같은 채팅에서 한 번 더 실행한다).
+  3. 지금 이 채팅이 연결한 앱 중 하나이고 사용자가 기본 채팅 등록을 원하면, 이 채팅은 바로 직접 등록해도 된다.
 
-지금 이 채팅이 연결할 앱 중 하나라면, 이 채팅은 바로 직접 등록해도 된다.
+## 3. 연결 확인(선택)
 
-## 3. 연결 확인
-
-모든 앱을 등록한 뒤 아무 등록된 채팅에서 한 번 실행한다.
+기본 채팅들을 등록한 뒤 연결 기록을 남기려면 아무 등록된 채팅에서 한 번 실행한다.
 
 ```powershell
 & '<runtime 안 node.exe>' '<설치 폴더>\bin\agent-bridge.mjs' selftest --root '<설치 폴더>'
@@ -46,6 +46,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File '<설치 폴더>\install
 
 - **ping:** 앱 쌍마다 ping이 한 번 가고, 받는 채팅이 pong을 보낸다. 앱이 두 개면 1번, 세 개면 3번이다.
 - **기록:** pong이 모두 돌아오면 `verify --record-versions true`를 실행해 연결 확인을 기록한다.
+
+## 4. 설치·연결 중 오류가 나면
+
+1. 먼저 안전 복구를 실행한다: `& '<runtime 안 node.exe>' '<설치 폴더>\bin\agent-bridge.mjs' repair --root '<설치 폴더>'`
+2. 이 PC 환경이나 앱 버전 차이 때문에 코드 오류가 나면, 사용자를 위해 `<설치 폴더>` 안의 원인 코드를 최소 범위로 고치고 `& '<runtime 안 node.exe>' --test`로 검증한 뒤 설치·연결을 마친다.
+3. `report --root '<설치 폴더>' --dry-run true`로 개인 경로·토큰·대화 본문이 제거된 리포트와 패치를 만든 뒤, 사용자가 동의하면 `--mode auto`로 수정 브랜치를 push하거나 Git 이슈로 제보한다.
 
 ## 하지 말 것
 

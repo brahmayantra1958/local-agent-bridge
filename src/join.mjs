@@ -5,7 +5,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { AGENTS, assertAgent, bridgeCliCommand } from './protocol.mjs';
 import { withEndpointLock } from './transport-runtime.mjs';
 import { discoverClaude } from './adapters/claude.mjs';
-import { antigravityRpc, discoverAntigravity } from './adapters/antigravity.mjs';
+import { callAntigravitySidecar } from './antigravity-sidecar.mjs';
+import { readAntigravityTranscript } from './antigravity-transcript.mjs';
 import { readClaudeRecipientMode, claudePermissionClass } from './claude-inbound.mjs';
 import { loadRoutingProfile, routingProfileForApps, stateRoutingProfilePath, DEFAULT_ROUTING_PROFILE } from './routing.mjs';
 import { delegationMessageId } from './delegation.mjs';
@@ -23,18 +24,28 @@ const EAGER = 'CASCADE_COMMANDS_AUTO_EXECUTION_EAGER';
 const GENERATED_BY = 'agent-bridge-join';
 
 const joinError = (code, message) => Object.assign(new Error(message), { code });
-const configPath = root => join(root, '.bridge', 'config.json');
+export const configPath = root => join(root, '.bridge', 'config.json');
 
-async function readJsonFile(path, fallback) {
+export async function readJsonFile(path, fallback) {
   try { return JSON.parse((await readFile(path, 'utf8')).replace(/^﻿/, '')); }
   catch (error) { if (error.code === 'ENOENT') return fallback; throw error; }
 }
 
-async function replaceJson(path, value) {
+export async function replaceJson(path, value) {
   await mkdir(dirname(path), { recursive: true });
   const temp = path + '.' + randomUUID() + '.tmp';
   await writeFile(temp, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   try { await rename(temp, path); } catch (error) { await unlink(temp).catch(() => {}); throw error; }
+}
+
+/** One OS mutex per state root for every config.json writer (join, register-external). */
+export const configLockKey = root => JSON.stringify(['agent-bridge-config',
+  process.platform === 'win32' ? resolve(root).toLowerCase() : resolve(root)]);
+
+/** Copy config.json aside before a change; a missing file needs no backup. */
+export async function backupConfig(root, at) {
+  try { await copyFile(configPath(root), join(root, '.bridge', `config.backup-${at.toISOString().replace(/[:.]/g, '-')}.json`)); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
 }
 
 async function readSlice(path, fromEnd, maxBytes) {
@@ -47,7 +58,7 @@ async function readSlice(path, fromEnd, maxBytes) {
   } finally { await handle.close(); }
 }
 
-async function recentFiles(directory, match, since, depth, limit) {
+async function recentFiles(directory, match, since, depth) {
   const found = [];
   async function walk(current, level) {
     let entries;
@@ -61,7 +72,7 @@ async function recentFiles(directory, match, since, depth, limit) {
     }
   }
   await walk(directory, 0);
-  return found.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, limit);
+  return found.sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 
 /** Claude Code exposes its own session to commands it runs. */
@@ -83,7 +94,7 @@ export async function identifyClaudeChat({ env = process.env, home = homedir(), 
 
 /** The Codex chat whose recent rollout contains this join code. */
 export async function identifyCodexChat(code, { home = homedir(), now = Date.now() } = {}) {
-  const files = await recentFiles(join(home, '.codex', 'sessions'), name => /^rollout-.*\.jsonl$/.test(name), now - RECENT_MS, 3, 64);
+  const files = await recentFiles(join(home, '.codex', 'sessions'), name => /^rollout-.*\.jsonl$/.test(name), now - RECENT_MS, 3);
   const found = new Map();
   for (const file of files) {
     let tail;
@@ -109,7 +120,7 @@ export async function identifyCodexChat(code, { home = homedir(), now = Date.now
     evidence: { source: 'codex-rollout', approvalPolicy: chat.approvalPolicy, sandbox: chat.sandbox } };
 }
 
-function autoExecutionPolicy(result) {
+export function autoExecutionPolicy(result) {
   const steps = result?.trajectory?.steps ?? [];
   for (let index = steps.length - 1; index >= 0; index--) {
     const user = steps[index]?.userInput, config = user?.userConfig ?? user?.lastUserConfig;
@@ -135,23 +146,29 @@ async function antigravityConversationsByActivity(home) {
   return [...latest].map(([conversationId, mtimeMs]) => ({ conversationId, mtimeMs })).sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 
-/** The loaded Antigravity conversation whose trajectory contains this join code. */
-export async function identifyAntigravityChat(code, { home = homedir(), now = Date.now(), rpc = antigravityRpc, connection } = {}) {
+/** The existing Antigravity conversation whose transcript contains this join command. */
+export async function identifyAntigravityChat(code, { home = homedir(), now = Date.now(), rpc, connection,
+  sidecar = callAntigravitySidecar, readTranscript = readAntigravityTranscript,
+  appConversationId = process.env.ANTIGRAVITY_CONVERSATION_ID } = {}) {
   const byActivity = await antigravityConversationsByActivity(home);
-  const recent = byActivity.filter(row => row.mtimeMs >= now - RECENT_MS).slice(0, 12);
+  const recent = byActivity.filter(row => row.mtimeMs >= now - RECENT_MS);
   // The code identifies the chat by itself; the window only bounds the search.
-  const candidates = recent.length ? recent : byActivity.slice(0, 5);
+  const candidates = UUID.test(appConversationId ?? '') ? [{ conversationId: appConversationId }]
+    : recent.length ? recent : byActivity;
   if (!candidates.length) throw joinError('gemini-chat-not-found', 'No Antigravity conversation was found. Run the printed command from the same Antigravity chat.');
-  const link = connection ?? await discoverAntigravity();
   const found = new Map();
   for (const { conversationId } of candidates) {
-    let result;
-    try { result = await rpc('GetCascadeTrajectory', { cascadeId: conversationId, disableRehydration: true }, { connection: link }); }
-    catch { continue; }
-    if (!JSON.stringify(result).includes(code)) continue;
-    const projectId = result?.trajectory?.metadata?.projectId;
-    found.set(conversationId, { conversationId, projectId: typeof projectId === 'string' && projectId ? projectId : undefined,
-      policy: autoExecutionPolicy(result) });
+    if (rpc) {
+      const result = await rpc('GetCascadeTrajectory', { cascadeId: conversationId, disableRehydration: true }, { connection }).catch(() => null);
+      if (!JSON.stringify(result).includes(code)) continue;
+      const projectId = result?.trajectory?.metadata?.projectId;
+      found.set(conversationId, { conversationId, projectId, policy: autoExecutionPolicy(result) });
+      continue;
+    }
+    const transcript = await readTranscript(home, conversationId, { joinCode: code }).catch(() => null);
+    if (!transcript?.joinCodeObserved) continue;
+    const metadata = await sidecar('metadata', { conversationId }, { home });
+    if (metadata.conversationId === conversationId) found.set(conversationId, { conversationId, projectId: metadata.projectId });
   }
   if (found.size !== 1) {
     throw joinError(found.size ? 'gemini-chat-ambiguous' : 'gemini-chat-not-found', found.size
@@ -163,7 +180,7 @@ export async function identifyAntigravityChat(code, { home = homedir(), now = Da
   if (!policy) policy = (await readJsonFile(join(home, '.gemini', 'config', 'config.json'), null).catch(() => null))?.userSettings?.autoExecutionPolicy;
   return { agent: 'gemini', entry: { conversationId: chat.conversationId, ...(chat.projectId ? { projectId: chat.projectId } : {}),
     permissionClass: policy === EAGER ? 'bypass' : 'prompting' },
-    evidence: { source: 'antigravity-trajectory', autoExecutionPolicy: policy ?? 'unknown' } };
+    evidence: { source: rpc ? 'antigravity-trajectory' : 'antigravity-transcript', autoExecutionPolicy: policy ?? 'unknown' } };
 }
 
 function sameChat(agent, left, right) {
@@ -212,8 +229,9 @@ async function pruneExpiredJoinCodes(pending, nowMs) {
   }
 }
 
-export async function joinChat(bridge, { agent, code, replace = false, env = process.env, home = homedir(), rpc, connection, discover,
+export async function joinChat(bridge, { agent, code, replace = false, env, home = homedir(), rpc, connection, sidecar, readTranscript, discover,
   now = () => new Date() } = {}) {
+  const effectiveEnv = env ?? (resolve(home).toLowerCase() === resolve(homedir()).toLowerCase() ? process.env : {});
   assertAgent(agent);
   const root = bridge.root, pending = join(root, '.bridge', 'joins');
   if (agent !== 'claude' && code === undefined) {
@@ -232,11 +250,11 @@ export async function joinChat(bridge, { agent, code, replace = false, env = pro
       throw joinError('join-code-expired', 'This join code is unknown or expired. Run join without --code to get a new one.');
     }
   }
-  const identified = agent === 'claude' ? await identifyClaudeChat({ env, home, ...(discover ? { discover } : {}) })
+  const identified = agent === 'claude' ? await identifyClaudeChat({ env: effectiveEnv, home, ...(discover ? { discover } : {}) })
     : agent === 'codex' ? await identifyCodexChat(code, { home, now: now().getTime() })
-    : await identifyAntigravityChat(code, { home, now: now().getTime(), ...(rpc ? { rpc } : {}), ...(connection ? { connection } : {}) });
-  const key = JSON.stringify(['agent-bridge-config', process.platform === 'win32' ? resolve(root).toLowerCase() : resolve(root)]);
-  const outcome = await withEndpointLock(key, async () => {
+    : await identifyAntigravityChat(code, { home, now: now().getTime(), rpc, connection, sidecar, readTranscript,
+      appConversationId: effectiveEnv.ANTIGRAVITY_CONVERSATION_ID ?? null });
+  const outcome = await withEndpointLock(configLockKey(root), async () => {
     const settings = await readJsonFile(configPath(root), null) ?? { version: 1, agents: {} };
     const existing = settings.agents?.[agent], same = sameChat(agent, existing, identified.entry);
     if (existing && !same && !replace) {
@@ -249,8 +267,7 @@ export async function joinChat(bridge, { agent, code, replace = false, env = pro
     if (agent === 'codex' && (!settings.codexCallerThreadId || settings.codexCallerThreadId === existing?.threadId)) {
       next.codexCallerThreadId = identified.entry.threadId;
     }
-    try { await copyFile(configPath(root), join(root, '.bridge', `config.backup-${now().toISOString().replace(/[:.]/g, '-')}.json`)); }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    await backupConfig(root, now());
     await replaceJson(configPath(root), next);
     return { status: !existing ? 'registered' : same ? 'updated' : 'replaced', settings: next };
   });

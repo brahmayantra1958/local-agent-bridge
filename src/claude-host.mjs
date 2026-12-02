@@ -7,6 +7,7 @@ import { normalizeSession } from './session-routing.mjs';
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const nativeHost = value => typeof value === 'string' && value.startsWith('local_') && uuid(value.slice(6));
 const slashPath = value => value.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+// Diagnostics read every account, organization and runtime file unless a caller bounds them.
 const positiveLimit = (value, fallback, maximum) => {
   if (value === undefined) return fallback;
   if (!Number.isSafeInteger(value) || value < 1 || value > maximum) throw new Error('Invalid Claude host inspection limit');
@@ -137,10 +138,10 @@ export async function inspectClaudeHost(target, config = {}, options = {}) {
   const identity = normalizeSession('claude', { sessionId: target?.sessionId, hostSessionId: target?.hostSessionId });
   const home = resolve(config.home ?? homedir());
   const limits = {
-    maxAccounts: positiveLimit(options.maxAccounts, 64, 1024),
-    maxOrganizations: positiveLimit(options.maxOrganizations, 256, 4096),
-    maxMetadataBytes: positiveLimit(options.maxMetadataBytes, 2 * 1024 * 1024, 16 * 1024 * 1024),
-    maxRuntimeFiles: positiveLimit(options.maxRuntimeFiles, 512, 4096),
+    maxAccounts: positiveLimit(options.maxAccounts, Infinity, Number.MAX_SAFE_INTEGER),
+    maxOrganizations: positiveLimit(options.maxOrganizations, Infinity, Number.MAX_SAFE_INTEGER),
+    maxMetadataBytes: positiveLimit(options.maxMetadataBytes, Infinity, Number.MAX_SAFE_INTEGER),
+    maxRuntimeFiles: positiveLimit(options.maxRuntimeFiles, Infinity, Number.MAX_SAFE_INTEGER),
   };
   const [appState, stored, runtime] = await Promise.all([
     desktopState(home, options.readDesktopProcesses ?? readDesktopProcesses),

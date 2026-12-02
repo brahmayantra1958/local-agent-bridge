@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, posix, win32 } from 'node:path';
-import { assertAgent, assertId, MAX_BODY_BYTES, makeEnvelope } from './protocol.mjs';
+import { assertAgent, assertId } from './protocol.mjs';
+import { idSession, parseChatAddress } from './session-routing.mjs';
 import { selectRoute, selectRunner, RUNNERS } from './routing.mjs';
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -37,7 +38,7 @@ export function validateDelegation(value) {
   if (!object(value.notify) || !Array.isArray(value.notify.on) || value.notify.on.length !== 3
     || !['completed', 'failed', 'blocked'].every(event => value.notify.on.includes(event))) throw new Error('Invalid completion notification policy');
   if (value.notify.replyTo !== null) assertId(value.notify.replyTo);
-  if (Buffer.byteLength(JSON.stringify(value), 'utf8') > MAX_BODY_BYTES) throw new Error('Delegation body exceeds 48 KiB');
+  // No size limit: bridge.send hands a body longer than the inline limit over as a file.
   return value;
 }
 
@@ -69,32 +70,40 @@ export function delegationMessageId({ profileId, taskId, revision = 1 }) {
     + '-a' + hex.slice(17, 20) + '-' + hex.slice(20, 32);
 }
 
-/** Validate once, then use the existing bridge transport exactly once. */
+/** Validate once, then use the existing bridge transport exactly once. `from` may be
+ * omitted (the bridge identifies the running chat) or name a chat (`app:<id>`). The
+ * route's app needs no registration: its registered chat, else its most recent chat. */
 export async function delegate(bridge, { profile, taskType, task, from, id, correlationId, replyTo, runner, sessionId, evidence, sendOptions } = {}) {
   if (!bridge || typeof bridge.send !== 'function') throw new Error('A bridge.send implementation is required');
   if (!object(task)) throw new Error('A delegation task is required');
-  assertAgent(from);
+  const sender = from === undefined ? null : parseChatAddress(from);
+  if (from !== undefined && !sender) assertAgent(from);
   const route = selectRoute(profile, taskType);
+  // The same app is fine: send() picks another chat of that app and refuses only the sending chat itself.
   let settings = null;
   if (nonempty(bridge.root)) {
     try { settings = JSON.parse(await readFile(join(bridge.root, '.bridge', 'config.json'), 'utf8')); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
-  if (settings && !settings.agents?.[route.app]) {
-    throw new Error(`Route ${route.id} sends ${taskType} work to ${route.app}, which is not registered here. `
-      + 'Register that app with join, or regenerate the routing profile for the registered apps (Setup or join).');
+  // The evidence session, when given, is the exact chat that gets the task.
+  const pinned = (runner ?? 'session') === 'session' && nonempty(sessionId) ? idSession(route.app, sessionId) : null;
+  if (settings && !settings.agents?.[route.app] && !pinned) {
+    let found = false;
+    if (typeof bridge.resolveChat === 'function') {
+      try { found = Boolean((await bridge.resolveChat(route.app))?.session); } catch { found = false; }
+    }
+    if (!found) throw new Error(`Route ${route.id} sends ${taskType} work to ${route.app}, which is not registered here, and no open ${route.app} chat was found. `
+      + `Open a ${route.app} chat (or pass --session-id <its id>), or register a default chat with join.`);
   }
-  if (route.worker.modelId !== null && (runner ?? 'session') !== 'ccb-worker') {
-    if (!nonempty(bridge.root)) throw new Error('Exact-model session delegation requires the bridge registration root');
-    settings ??= JSON.parse(await readFile(join(bridge.root, '.bridge', 'config.json'), 'utf8'));
-    const target = settings.agents?.[route.app];
-    const registeredId = target?.threadId ?? target?.sessionId ?? target?.conversationId;
-    if (!nonempty(sessionId) || registeredId !== sessionId) throw new Error('Execution evidence does not match the registered recipient session');
+  if (route.worker.modelId !== null && (runner ?? 'session') !== 'ccb-worker' && !pinned) {
+    throw new Error('Exact-model delegation needs execution evidence for the recipient chat (--session-id and --evidence-file)');
   }
   const messageId = assertId(id ?? delegationMessageId({ profileId: profile.profileId,
     taskId: task.taskId, revision: task.revision ?? 1 }));
   const body = createDelegation(task, { profile, taskType, runner, sessionId, evidence, messageId });
-  const message = makeEnvelope({ id: messageId, from, to: route.app, kind: 'task', body: serializeDelegation(body),
-    correlationId, replyTo });
+  // Plain input, not a prebuilt envelope: send() resolves the chats and hands a long body over as a file.
+  const message = { id: messageId, ...(from === undefined ? {} : { from }), to: route.app, kind: 'task', body: serializeDelegation(body),
+    ...(correlationId === undefined ? {} : { correlationId }), ...(replyTo === undefined ? {} : { replyTo }),
+    ...(pinned ? { recipientSession: pinned } : {}) };
   return sendOptions ? bridge.send(message, sendOptions) : bridge.send(message);
 }

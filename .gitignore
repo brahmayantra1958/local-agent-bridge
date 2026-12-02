@@ -1,0 +1,7 @@
+.bridge/
+node_modules/
+runtime/
+*.log
+*.bak*
+*.corrupt*
+*.tmp*

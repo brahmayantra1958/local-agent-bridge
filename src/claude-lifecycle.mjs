@@ -19,14 +19,14 @@ const identityOf = target => normalizeSession('claude', {
 });
 
 function integer(value, name, min, max) {
+  if (value === Infinity && max === Infinity) return value;
   if (!Number.isSafeInteger(value) || value < min || value > max) throw new Error('Invalid lifecycle ' + name);
   return value;
 }
 
 function rootsOf(roots) {
-  if (!Array.isArray(roots) || roots.length > 20
-      || roots.some(root => typeof root !== 'string' || !isAbsolute(root))) {
-    throw new Error('Lifecycle roots must be at most 20 explicit absolute paths');
+  if (!Array.isArray(roots) || roots.some(root => typeof root !== 'string' || !isAbsolute(root))) {
+    throw new Error('Lifecycle roots must be explicit absolute paths');
   }
   const unique = new Map();
   for (const root of roots) {
@@ -90,12 +90,13 @@ function pendingReceipt(message) {
  * Budgets are checked between awaited operations; in-flight transports retain
  * their own deadline/receipt ownership and are not abandoned with Promise.race. */
 export async function handleClaudeLifecycle({ event, roots, readyWaitMs = 1500, budgetMs = 8000,
-  limit = 20, bridgeFactory = createBridge, discover = discoverClaude,
+  limit = Infinity, bridgeFactory = createBridge, discover = discoverClaude,
   now = () => Date.now(), wait = milliseconds => sleep(milliseconds) } = {}) {
   const configuredRoots = rootsOf(roots);
   integer(readyWaitMs, 'readyWaitMs', 0, 10000);
   integer(budgetMs, 'budgetMs', 1, 60000);
-  integer(limit, 'limit', 1, 100);
+  // No message count cap: every pending message is handled within the time budget.
+  integer(limit, 'limit', 1, Infinity);
   const result = { event: typeof event?.hook_event_name === 'string' ? event.hook_event_name : null,
     sessionId: uuid(event?.session_id) ? event.session_id : null, roots: [], requiresAttention: false };
   if (!events.has(result.event) || event?.agent_id
@@ -108,9 +109,12 @@ export async function handleClaudeLifecycle({ event, roots, readyWaitMs = 1500, 
   for (const root of configuredRoots) {
     if (!available()) { result.roots.push({ root, reason: 'deadline-reached' }); continue; }
     try {
-      const settings = JSON.parse(await readFile(join(root, '.bridge', 'config.json'), 'utf8'));
+      // Registration is optional: messages may be pinned to any Claude chat.
+      let settings;
+      try { settings = JSON.parse(await readFile(join(root, '.bridge', 'config.json'), 'utf8')); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; settings = { version: 1, agents: {} }; }
       const home = settings.home ?? homedir();
-      if (!settings.agents?.claude || typeof home !== 'string' || !isAbsolute(home)) {
+      if (typeof home !== 'string' || !isAbsolute(home)) {
         result.roots.push({ root, reason: 'configuration-invalid', requiresAttention: true }); continue;
       }
       contexts.push({ root, settings, home: resolve(home) });

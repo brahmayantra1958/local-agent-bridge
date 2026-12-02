@@ -25,7 +25,7 @@ export function diagnosticWake(value) {
 const attentionReasons = new Set(['invalid-conversation-id', 'invalid-wake-timeout',
   'stored-conversation-unavailable', 'app-executable-unavailable', 'app-launch-failed',
   'conversation-project-mismatch', 'conversation-identity-unconfirmed',
-  'endpoint-not-recoverable', 'claude-wake-host-required', 'claude-wake-metadata-unavailable',
+  'endpoint-not-recoverable', 'sidecar-not-enabled', 'app-readiness-unconfirmed', 'claude-wake-host-required', 'claude-wake-metadata-unavailable',
   'claude-wake-metadata-ambiguous', 'claude-wake-conversation-missing',
   'claude-wake-conversation-archived', 'claude-wake-desktop-unavailable',
   'claude-wake-executor-unavailable', 'claude-wake-codex-executor-unavailable', 'claude-ui-existing-draft']);

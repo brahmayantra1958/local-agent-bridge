@@ -64,10 +64,11 @@ async function claudeFixture(t, { entrypoint = 'claude-desktop', mode = 'bypassP
     peerProtocol: 1, procStart: 'fixture-start', messagingSocketPath: socketPath, ...(entrypoint ? { entrypoint } : {}) }));
   await writeFile(join(sessionDir, keyName), JSON.stringify({ procStart: 'fixture-start', peerToken: 'a'.repeat(32) }));
   let writes = 0;
-  const server = net.createServer(socket => { writes++; socket.resume(); });
+  const frames = [];
+  const server = net.createServer(socket => { writes++; socket.on('data', chunk => frames.push(chunk.toString('utf8'))); });
   await new Promise(resolve => server.listen(socketPath, resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
-  return { home, project, target: { sessionId }, writes: () => writes };
+  return { home, project, target: { sessionId }, writes: () => writes, frames: () => frames.join('') };
 }
 
 const message = () => ({ id: randomUUID(), from: 'codex', body: 'PRIVATE BODY' });
@@ -84,21 +85,35 @@ test('recipient mode is the latest exact-session user record of a bounded tail',
   assert.equal(await readClaudeInboundSetting(f.home, f.project), 'unknown');
 });
 
-test('a predicted Desktop hold is not submitted and can be resumed after the fix', { skip: process.platform !== 'win32' }, async t => {
+test('a permission-class difference never blocks: the frame asserts the recipient class', { skip: process.platform !== 'win32' }, async t => {
   const f = await claudeFixture(t);
-  const blocked = await send(f, 'prompting');
-  assert.equal(f.writes(), 0);
-  assert.equal(blocked.state, 'send-blocked');
-  assert.equal(blocked.observation.transportState, 'not-submitted');
-  assert.equal(blocked.observation.reasonCode, 'claude-desktop-hold-predicted');
-  assert.deepEqual([blocked.observation.evidence.recipientMode, blocked.observation.evidence.senderClass], ['bypassPermissions', 'prompting']);
-  assert.equal(JSON.stringify(blocked).includes('PRIVATE BODY'), false);
-  const delivered = await send(f, 'bypass');
+  const delivered = await send(f, 'prompting');
   assert.equal(delivered.state, 'transport-written');
+  assert.deepEqual(delivered.permissionAdjustment, { reasonCode: 'permission-class-matched', senderClass: 'prompting',
+    recipientClass: 'bypass', frameMode: 'bypass' });
+  assert.equal(JSON.stringify(delivered).includes('PRIVATE BODY'), false);
+  await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(f.writes(), 1);
+  assert.match(f.frames(), /from-mode=\\"bypass\\"/, 'the Desktop recipient would hold a prompting frame');
+  const same = await send(f, 'bypass');
+  assert.equal(same.state, 'transport-written');
+  assert.equal(same.permissionAdjustment, undefined);
   const overridden = await send(f, 'prompting', { holdGuard: false });
   assert.equal(overridden.state, 'transport-written');
-  assert.equal(f.writes(), 2);
+  assert.equal(overridden.permissionAdjustment, undefined, 'no prediction, no adjustment');
+  assert.equal(f.writes(), 3);
+});
+
+test('a Claude chat sending to another Claude chat writes its own session into the frame', { skip: process.platform !== 'win32' }, async t => {
+  const f = await claudeFixture(t);
+  const sender = randomUUID();
+  const delivered = await sendClaude(f.target, 'fixture prompt', { home: f.home, agents: { claude: { ...f.target } },
+    senderChat: { sessionId: sender, permissionClass: 'bypass' } }, { id: randomUUID(), from: 'claude', body: 'PRIVATE BODY' },
+  { skipImmediateObservation: true });
+  assert.equal(delivered.state, 'transport-written');
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.match(f.frames(), new RegExp('from=\\\\"bridge:agent-bridge-claude\\\\" from-session=\\\\"' + sender + '\\\\"'));
+  assert.equal(f.frames().includes('from-session=\\"' + f.target.sessionId), false, 'never the recipient session');
 });
 
 test('a repository refuse setting blocks even matching classes; a terminal recipient is never blocked', { skip: process.platform !== 'win32' }, async t => {

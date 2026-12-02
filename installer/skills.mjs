@@ -11,9 +11,24 @@ export const SKILL_NAME = 'agent-bridge';
 export const SKILL_MANIFEST = '.agent-bridge-skill.json';
 export const skillTargets = home => ({ codex: join(home, '.agents', 'skills'), claude: join(home, '.claude', 'skills'),
   gemini: join(home, '.gemini', 'config', 'skills') });
-const sha = value => createHash('sha256').update(value).digest('hex');
+export const sha = value => createHash('sha256').update(value).digest('hex');
 
-async function listFiles(root, base = root) {
+/** Detect an externally managed `*-agent-bridge` skill referencing `agent-bridge.mjs`
+ * so Setup and repair do not install a duplicate `agent-bridge` folder beside it. */
+export async function findCustomBridgeSkill(target) {
+  let entries = [];
+  try { entries = await readdir(target, { withFileTypes: true }); } catch { return null; }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name === SKILL_NAME || !entry.name.endsWith('-agent-bridge')) continue;
+    try {
+      const content = await readFile(join(target, entry.name, 'SKILL.md'), 'utf8');
+      if (content.includes('agent-bridge.mjs')) return entry.name;
+    } catch { /* ignore unreadable directory */ }
+  }
+  return null;
+}
+
+export async function listFiles(root, base = root) {
   const files = [];
   for (const entry of await readdir(root, { withFileTypes: true })) {
     const path = join(root, entry.name);
@@ -56,6 +71,15 @@ export async function planSkillInstall({ target, files, replace = false }) {
   const managed = manifest?.skill === SKILL_NAME && manifest.files && typeof manifest.files === 'object' ? manifest.files : {};
   let existing = [];
   try { existing = await listFiles(destination); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (!existing.length && !Object.keys(managed).length) {
+    const customSkill = await findCustomBridgeSkill(target);
+    if (customSkill) {
+      return {
+        target, destination, manifestPath, changes: [], removals: [], conflicts: [],
+        manifestCurrent: true, delegatedToCustomSkill: customSkill,
+      };
+    }
+  }
   const changes = [], removals = [], conflicts = [];
   const inspect = (file, before) => {
     if (before !== null && managed[file] !== before && !replace) conflicts.push({ file, reason: managed[file] ? 'locally-modified' : 'unmanaged' });
@@ -78,6 +102,9 @@ export async function planSkillInstall({ target, files, replace = false }) {
 /** Back up, write, record the manifest, verify; restore everything on failure. */
 export async function applySkillInstall(plan, files, { backupDir, now = () => new Date() }) {
   if (plan.conflicts.length) throw new Error('Skill install has unresolved conflicts');
+  if (plan.delegatedToCustomSkill) {
+    return { written: 0, removed: 0, files: {}, delegatedToCustomSkill: plan.delegatedToCustomSkill };
+  }
   const restored = [];
   const backup = async path => {
     const copy = join(backupDir, relative(plan.target, path));

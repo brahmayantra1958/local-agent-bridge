@@ -1,6 +1,18 @@
 import { open, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { AGENTS, isExternalAddress, externalName } from './protocol.mjs';
+
+/** An app or an external sender (ext:<name>). */
+export const isBridgeSender = value => AGENTS.includes(value) || isExternalAddress(value);
+
+/** The peer address the bridge writes into a Claude frame and looks for in the
+ * recipient's transcript and hold events. Both sides must use this function. */
+export function claudePeerAddress(from) {
+  if (isExternalAddress(from)) return 'bridge:agent-bridge-ext-' + externalName(from);
+  if (AGENTS.includes(from)) return 'bridge:agent-bridge-' + from;
+  throw new Error('Invalid bridge sender');
+}
 
 const safeId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(value);
 const timestamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : undefined;
@@ -9,6 +21,8 @@ const causes = new Set(['explicit-setting','managed-setting','repo-setting','inv
   'bypass-default','mode-unknown','mode-mismatch','no-mode-asserted']);
 const outcomes = new Set(['expired','refused','dropped','discarded']);
 const integer = (value, fallback, max, name) => {
+  // No default cap: a scan reads to the end unless a caller passes its own bound.
+  if (value === undefined && fallback === Infinity) return Infinity;
   const result = value ?? fallback;
   if (!Number.isSafeInteger(result) || result < 1 || result > max) throw new Error(`Invalid Claude ${name}`);
   return result;
@@ -16,7 +30,7 @@ const integer = (value, fallback, max, name) => {
 
 function validate(target, message) {
   if (!safeId(target?.sessionId) || !safeId(message?.id)
-      || !['codex','claude','gemini'].includes(message?.from)) throw new Error('Invalid Claude delivery identity');
+      || !isBridgeSender(message?.from)) throw new Error('Invalid Claude delivery identity');
 }
 
 function exactSession(row, sessionId) {
@@ -29,7 +43,7 @@ function exactSession(row, sessionId) {
  * leave the scanner. A quoted UUID or bridge prompt is not native receipt. */
 function matchingRecord(row, target, message) {
   if (!row || typeof row !== 'object' || !exactSession(row, target.sessionId)) return null;
-  const peer = 'bridge:agent-bridge-' + message.from;
+  const peer = claudePeerAddress(message.from);
   if (row.type === 'user' && row.uuid === message.id && row.origin?.kind === 'peer'
       && row.origin.from === peer && row.origin.msg_id === message.id) {
     return { type: 'user', uuid: message.id, sessionId: target.sessionId,
@@ -55,7 +69,7 @@ function matchingRecord(row, target, message) {
  * from a replaced or truncated source are discarded conservatively. */
 export async function scanClaudeTranscript(path, target, message, options = {}, io = {open,stat}) {
   validate(target, message);
-  const maxScanBytes = integer(options.maxScanBytes ?? options.maxBytes, 256 * 1024 * 1024, 1024 * 1024 * 1024, 'scan byte limit');
+  const maxScanBytes = integer(options.maxScanBytes ?? options.maxBytes, Infinity, Number.MAX_SAFE_INTEGER, 'scan byte limit');
   const maxLineBytes = integer(options.maxLineBytes, 8 * 1024 * 1024, 64 * 1024 * 1024, 'line byte limit');
   const handle = await io.open(path, 'r');
   try {
@@ -111,7 +125,7 @@ export async function scanClaudeTranscript(path, target, message, options = {}, 
 /** Filename-only discovery; one exact runtime transcript must be unambiguous. */
 export async function findClaudeTranscript(target, config={}, options={}) {
   if(!safeId(target?.sessionId)) throw new Error('Invalid Claude session identity');
-  const maxDirectories=integer(options.maxDirectories,4096,10000,'directory limit');
+  const maxDirectories=integer(options.maxDirectories,Infinity,Number.MAX_SAFE_INTEGER,'directory limit');
   const base=join(config.home??homedir(),'.claude','projects');
   let directories;
   try {directories=await readdir(base,{withFileTypes:true});}

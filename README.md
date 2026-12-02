@@ -33,9 +33,9 @@ Tell one chat what you need and let the other apps share the work. Start with th
 </td>
 <td width="50%" valign="top">
 
-🧠 **Keep each chat as it is**<br>
-Keep using the chats you already have open, with their history, model and permissions intact. You never have to open extra terminal windows or copy and paste prompts between apps.<br>
-<sub lang="ko">지금 열어 둔 채팅의 대화 기록·모델·권한을 그대로 이어서 씁니다. 새 터미널 창을 띄우거나 앱 사이를 오가며 프롬프트를 복사해 붙여 넣지 않아도 됩니다.</sub>
+🧠 **Pick any chat by title or ID**<br>
+Send work straight to any open chat—even another chat in the same app—without registering first, or open a new chat when none is waiting. History, model and permissions stay intact, with no extra terminal windows or copy-paste.<br>
+<sub lang="ko">사전 등록 없이 열어 둔 어느 채팅이든 제목이나 ID로 골라 바로 보낼 수 있고, 같은 앱의 다른 채팅에 보내거나 받을 채팅이 없을 때 새 채팅을 열 수도 있습니다. 대화 기록·모델·권한은 그대로 유지되며 새 터미널 창을 띄우거나 프롬프트를 복사해 붙여 넣을 필요가 없습니다.</sub>
 
 </td>
 </tr>
@@ -49,9 +49,9 @@ Save tokens and stop babysitting your chats. You send a task once and get the fi
 </td>
 <td width="50%" valign="top">
 
-🛡️ **Guard rails built in**<br>
-Stay in control while agents collaborate. Two tasks can't claim the same files at once, and each result is checked against the files its task was allowed to change. You get a warning when an app update could affect the connection, and another agent's message never counts as your approval.<br>
-<sub lang="ko">여러 AI가 함께 일해도 통제권은 내게 있습니다. 두 작업이 같은 파일을 동시에 맡지 못하게 하고, 결과가 돌아오면 허용한 파일만 고쳤는지 검사해 알려 줍니다. 앱 업데이트로 연결이 달라질 수 있으면 알려 주고, 다른 AI의 요청을 사용자 승인으로 처리하지 않습니다.</sub>
+🛡️ **Guard rails and self-repair**<br>
+Two tasks can't claim the same files at once, each result is checked against its allowed files, and another agent's message never counts as your approval. If a setup or app-update error occurs, the bridge repairs local state and can prepare a sanitized fix report.<br>
+<sub lang="ko">두 작업이 같은 파일을 동시에 맡지 못하게 하고, 결과가 돌아오면 허용한 파일만 고쳤는지 검사하며, 다른 AI의 요청을 사용자 승인으로 처리하지 않습니다. 설치나 앱 업데이트로 오류가 생기면 로컬 상태를 복구하고 개인 정보를 뺀 수정 리포트를 준비할 수 있습니다.</sub>
 
 </td>
 </tr>
@@ -83,19 +83,22 @@ These default roles are just a starting point—you can hand any task to whichev
 - [ ] **Internet access** for the first Setup. It downloads Node.js once, about 36 MB.<br>
   <sub lang="ko">첫 Setup에 인터넷 연결이 필요합니다. Node.js를 한 번만 받으며 약 36 MB입니다.</sub>
 
-Setup is quick and leaves your system as it is. You do not need to install Node.js yourself: Setup keeps its own copy inside this folder and never touches your PATH or admin settings. The only thing it adds outside this folder is the bridge skill in each app you connect.<br>
-<sub lang="ko">설치가 간편하고 PC 환경을 바꾸지 않습니다. Node.js를 따로 설치할 필요가 없으며, Setup이 이 폴더 안에만 받아 두고 PATH나 관리자 설정을 바꾸지 않습니다. 이 폴더 밖에 더하는 것은 연결한 앱마다 들어가는 브리지 스킬뿐입니다.</sub>
+Setup is quick and leaves your system as it is. You do not need to install Node.js yourself: Setup keeps its own copy inside this folder and never touches your PATH or admin settings. Outside this folder, it only adds the bridge skill in each connected app (plus Antigravity's local bridge sidecar when you connect Gemini).<br>
+<sub lang="ko">설치가 간편하고 PC 환경을 바꾸지 않습니다. Node.js를 따로 설치할 필요가 없으며, Setup이 이 폴더 안에만 받아 두고 PATH나 관리자 설정을 바꾸지 않습니다. 이 폴더 밖에 더하는 것은 연결한 앱의 브리지 스킬(Gemini 연결 시 Antigravity 로컬 브리지 사이드카 포함)뿐입니다.</sub>
 
 ## 🚀 Install <br><sub lang="ko">설치</sub>
 
 1. **Extract** the release ZIP into a folder you will keep.<br>
    <sub lang="ko">배포 ZIP을 계속 보관할 폴더에 풉니다.</sub>
-2. **Run `Setup.cmd`** and pick the apps to connect. Press <kbd>Enter</kbd> to connect every app it found.<br>
-   <sub lang="ko">`Setup.cmd`를 실행하고 연결할 앱을 고릅니다. <kbd>Enter</kbd>를 누르면 찾은 앱을 모두 연결합니다.</sub>
-3. **Register a chat in each app.** Open a **new** chat and say **"에이전트 브리지에 이 채팅을 등록해줘"** (register this chat with the agent bridge). Codex and Antigravity run one more command on their own.<br>
-   <sub lang="ko">앱마다 **새** 채팅을 열고 **"에이전트 브리지에 이 채팅을 등록해줘"**라고 말합니다. Codex와 Antigravity는 명령을 한 번 더 스스로 실행합니다.</sub>
-4. **Test the link.** In any registered chat, say **"브리지 연결 시험해줘"** (test the bridge). It checks that every connected app can talk to the others so you can start right away.<br>
-   <sub lang="ko">등록한 채팅 아무 곳에서 **"브리지 연결 시험해줘"**라고 말합니다. 연결된 앱끼리 서로 잘 통하는지 바로 확인해 줍니다.</sub>
+2. **Run `Setup.cmd`.** A setup window opens with the apps found on your PC. Tick two or more apps and press **Install**.<br>
+   <sub lang="ko">`Setup.cmd`를 실행하면 PC에서 찾은 앱 목록과 함께 설치 창이 뜹니다. 앱을 두 개 이상 고르고 **설치**를 누릅니다.</sub>
+3. **Start handing off work.** Open a **new** chat in any connected app and name the app or chat title you want to send work to—no registration step needed.<br>
+   <sub lang="ko">연결한 앱에서 **새** 채팅을 열고 일을 맡길 앱이나 채팅 제목을 말하면 바로 전달됩니다. 사전 등록 없이 바로 쓸 수 있습니다.</sub>
+4. **Optional — pin default chats and test.** To pick which chat receives tasks when you name only the app, say **"에이전트 브리지에 이 채팅을 등록해줘"** in that chat, then press **Test connection** in the window or say **"브리지 연결 시험해줘"**.<br>
+   <sub lang="ko">**선택 — 기본 채팅 지정과 연결 시험.** 앱 이름만 말했을 때 받을 기본 채팅을 정하려면 그 채팅에서 **"에이전트 브리지에 이 채팅을 등록해줘"**라고 말한 뒤, 설치 창의 **연결 시험**을 누르거나 **"브리지 연결 시험해줘"**라고 말합니다.</sub>
+
+Run `Setup.cmd` again any time to add or remove an app, update, or manage default chats. Prefer a console? Run `Setup.cmd --console`.<br>
+<sub lang="ko">앱을 더하거나 빼고, 업데이트하고, 기본 채팅을 관리하려면 언제든 `Setup.cmd`를 다시 실행하세요. 콘솔이 편하면 `Setup.cmd --console`을 쓰면 됩니다.</sub>
 
 > [!TIP]
 > **Let your AI install it.** Open this folder in Claude, Codex or Gemini and paste:<br>
@@ -106,8 +109,8 @@ Setup is quick and leaves your system as it is. You do not need to install Node.
 > ```
 
 > [!NOTE]
-> **The skill shows up only in chats opened after Setup.** Registration safely checks each chat's permission mode without changing your app settings.<br>
-> <sub lang="ko">스킬은 Setup 뒤에 새로 연 채팅부터 보입니다. 등록할 때도 각 채팅의 권한 모드만 확인할 뿐 앱 설정은 건드리지 않아 안전합니다.</sub>
+> **The skill shows up in chats opened after Setup.** Sending works across different permission modes without changing your app settings, and messages have no length cap.<br>
+> <sub lang="ko">스킬은 Setup 뒤에 새로 연 채팅부터 보입니다. 앱 설정을 바꾸지 않고 권한 모드가 다른 채팅끼리도 주고받을 수 있으며, 메시지 길이 제한도 없습니다.</sub>
 
 | Apps you connect<br><sub lang="ko">연결한 앱</sub> | What happens<br><sub lang="ko">동작</sub> |
 | :---: | --- |
@@ -162,19 +165,21 @@ We provide it without warranty.<br>
 <details>
 <summary>📟 <b>Commands:</b> what each CLI command does<br><sub lang="ko">명령: CLI 명령별 역할</sub></summary>
 
-Run them with the Node.js that Setup placed under `runtime\`, for example `& <node.exe> bin\agent-bridge.mjs status`.<br>
-<sub lang="ko">Setup이 `runtime\`에 둔 Node.js로 실행합니다. 예: `& <node.exe> bin\agent-bridge.mjs status`</sub>
+Run them with the Node.js that Setup placed under `runtime\`, for example `& <node.exe> bin\agent-bridge.mjs discover`.<br>
+<sub lang="ko">Setup이 `runtime\`에 둔 Node.js로 실행합니다. 예: `& <node.exe> bin\agent-bridge.mjs discover`</sub>
 
 | Command<br><sub lang="ko">명령</sub> | What it does<br><sub lang="ko">하는 일</sub> |
 | --- | --- |
-| `join` | Register the chat it runs in.<br><sub lang="ko">실행한 채팅을 등록합니다.</sub> |
-| `selftest` | Send one ping per app pair.<br><sub lang="ko">앱 쌍마다 신호를 한 번 보냅니다.</sub> |
-| `send` · `delegate` | Hand a task to another app's chat. `delegate` adds files to write and rules not to break.<br><sub lang="ko">다른 앱 채팅에 일을 맡깁니다. `delegate`는 쓸 파일과 지킬 규칙을 함께 보냅니다.</sub> |
-| `claim` · `reply` · `receive` | Claim a task once so the same task isn't worked on twice, send the finished result, and record receipt.<br><sub lang="ko">같은 일을 두 번 하지 않게 한 번만 맡고, 완료 결과를 보내며, 수신을 기록합니다.</sub> |
-| `status` · `check` · `inbox` | See where messages stand.<br><sub lang="ko">메시지 상태를 봅니다.</sub> |
-| `flush` | Deliver messages queued while an app was closed.<br><sub lang="ko">앱이 꺼져 있던 동안 쌓인 메시지를 보냅니다.</sub> |
-| `verify` · `versions` | Check the connection record and installed app versions.<br><sub lang="ko">연결 기록과 설치된 앱 버전을 확인합니다.</sub> |
-| `reservations` · `scope-check` | List reserved files and verify that a task only changed allowed files.<br><sub lang="ko">예약된 수정 대상 파일을 확인하고, 허용된 파일만 고쳤는지 검사합니다.</sub> |
+| `whoami` · `discover` | Identify the current chat and list open chats across all apps with titles, models and permissions.<br><sub lang="ko">현재 채팅을 확인하고, 세 앱의 열린 채팅을 제목·모델·권한과 함께 보여 줍니다.</sub> |
+| `send` · `delegate` | Hand a task to `<app>:<title or id>` (including another chat in the same app), with no body size limit. `delegate` adds files to write and rules not to break.<br><sub lang="ko">`<앱>:<제목 또는 ID>`(같은 앱의 다른 채팅 포함)에 길이 제한 없이 일을 맡깁니다. `delegate`는 쓸 파일과 지킬 규칙을 함께 보냅니다.</sub> |
+| `new` | Open a new chat in Codex, Gemini or Claude and send the first task.<br><sub lang="ko">Codex·Gemini·Claude에 새 채팅을 열고 첫 작업을 바로 보냅니다.</sub> |
+| `claim` · `reply` · `receive` | Claim a task once so it isn't worked on twice, send the finished result back to the sender, and record receipt.<br><sub lang="ko">같은 일을 두 번 하지 않게 한 번만 맡고, 원래 보낸 채팅으로 완료 결과를 보내며, 수신을 기록합니다.</sub> |
+| `status` · `check` · `inbox` | See where messages stand for a request or chat.<br><sub lang="ko">요청이나 채팅별 메시지 상태를 봅니다.</sub> |
+| `flush` | Deliver all messages queued while an app was closed.<br><sub lang="ko">앱이 꺼져 있던 동안 쌓인 대기 메시지를 모두 보냅니다.</sub> |
+| `join` · `selftest` · `verify` · `versions` | Pin an optional default chat per app, ping each app pair, and record verified app versions.<br><sub lang="ko">앱별 기본 채팅을 선택 등록하고, 앱 쌍마다 신호를 보내며, 검증된 앱 버전을 기록합니다.</sub> |
+| `reservations` · `release` · `scope-check` | Inspect or release reserved files and verify that a task only changed allowed files.<br><sub lang="ko">예약된 수정 대상 파일을 확인·해제하고, 허용된 파일만 고쳤는지 검사합니다.</sub> |
+| `external-senders` · `allow-sender` · `revoke-sender` | Manage token-authenticated external senders (`ext:<name>`).<br><sub lang="ko">토큰으로 인증된 외부 발신자(`ext:<이름>`) 허용 목록을 관리합니다.</sub> |
+| `doctor` · `repair` · `incidents` · `report` · `intake` | Repair local state, inspect recorded errors, submit sanitized fix branches or issues, and intake user reports.<br><sub lang="ko">로컬 상태를 복구하고 기록된 오류를 확인하며, 개인 정보를 뺀 수정 브랜치·이슈를 제보하거나 받아 반영합니다.</sub> |
 
 </details>
 
@@ -185,7 +190,7 @@ Run them with the Node.js that Setup placed under `runtime\`, for example `& <no
 import { createBridge } from './src/index.mjs';
 
 const bridge = createBridge({ root: process.cwd() });
-const { message } = await bridge.send({ from: 'codex', to: 'gemini', kind: 'ping', body: 'connection check' });
+const { message } = await bridge.send({ to: 'gemini:README polish', kind: 'task', body: 'Check the intro copy.' });
 console.log(await bridge.receipts(message.id));
 ```
 
@@ -203,8 +208,8 @@ console.log(await bridge.receipts(message.id));
   <sub lang="ko">앱을 켜 두세요. 앱이 꺼져 있어도 맡긴 일이 사라지지 않고 대기열에 보관되며, 앱을 켠 뒤 `flush`를 실행하면 이어서 전달됩니다.</sub>
 - **App updates are checked automatically.** When a result shows an `app-version-unverified` warning after an app update, run `selftest` once and record the new version with `verify --record-versions true`.<br>
   <sub lang="ko">앱이 업데이트되면 연결 호환성을 다시 확인할 수 있게 알려 줍니다. 결과에 `app-version-unverified` 경고가 보이면 `selftest`를 한 번 실행한 뒤 `verify --record-versions true`로 새 버전을 기록합니다.</sub>
-- **No silent stalls on approval-locked Claude chats.** If a Claude chat would hold incoming messages for manual approval, the bridge stops right away and tells you instead of leaving your task stuck waiting.<br>
-  <sub lang="ko">수동 승인 대기 때문에 작업이 멈춰 있지 않게 막아 줍니다. 메시지를 승인 대기로 붙잡는 Claude 채팅에는 작업을 보낸 뒤 하염없이 기다리게 두지 않고 즉시 알려 줍니다.</sub>
+- **Respects Claude inbound blocks and new-chat submission.** If a receiving Claude chat blocks cross-session messages in its own settings, the bridge stops right away and tells you. Opening a brand-new Claude chat fills in the prompt so you can press Send; Codex and Antigravity start right away.<br>
+  <sub lang="ko">Claude의 수신 차단 설정과 새 채팅 전송 방식을 그대로 따릅니다. 받는 Claude 채팅이 외부 세션 메시지를 막도록 설정되어 있으면 하염없이 기다리게 두지 않고 바로 알려 주며, Claude에 새 채팅을 열 때는 프롬프트만 채워 두어 사용자가 직접 전송을 누르게 합니다(Codex와 Antigravity는 바로 시작됩니다).</sub>
 
 </details>
 
@@ -218,8 +223,8 @@ No dependencies. Run the tests with Node.js 22 or later:<br>
 node --test
 ```
 
-- More: [installer and registration](docs/INSTALLER-20261105.md), [scope and security](docs/SCOPE-SECURITY-20261105.md), [app version guard](docs/APP-VERSION-GUARD-20261105.md), [protocol](docs/PROTOCOL.md).<br>
-  <sub lang="ko">더 보기: [설치기와 등록](docs/INSTALLER-20261105.md), [작업 범위와 보안](docs/SCOPE-SECURITY-20261105.md), [앱 버전 감시](docs/APP-VERSION-GUARD-20261105.md), [프로토콜](docs/PROTOCOL.md)</sub>
+- More: [installer and registration](docs/INSTALLER-20261105.md), [scope and security](docs/SCOPE-SECURITY-20261105.md), [app version guard](docs/APP-VERSION-GUARD-20261105.md), [external senders](docs/EXTERNAL-SENDERS-20261109.md), [error repair and reporting](docs/ERROR-REPORTING-20261127.md), [protocol](docs/PROTOCOL.md).<br>
+  <sub lang="ko">더 보기: [설치기와 등록](docs/INSTALLER-20261105.md), [작업 범위와 보안](docs/SCOPE-SECURITY-20261105.md), [앱 버전 감시](docs/APP-VERSION-GUARD-20261105.md), [외부 발신자](docs/EXTERNAL-SENDERS-20261109.md), [오류 복구와 리포트](docs/ERROR-REPORTING-20261127.md), [프로토콜](docs/PROTOCOL.md)</sub>
 
 </details>
 

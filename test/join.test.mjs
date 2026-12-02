@@ -83,7 +83,7 @@ test('a Codex chat is found by its one-time join code and regenerates two-app ro
   await assert.rejects(joinChat(w.bridge, { agent: 'codex', code: 'not-a-code', home: w.home }), /Invalid join code/);
 });
 
-test('an Antigravity conversation is found by the join code in its trajectory', async t => {
+test('an Antigravity conversation is found by the join code in its transcript', async t => {
   const w = await workspace(t, { version: 1, agents: { codex: { threadId: randomUUID() }, claude: { sessionId: randomUUID() } } });
   await writeFile(stateRoutingProfilePath(w.root), JSON.stringify({ ...routingProfileForApps(await loadRoutingProfile(), ['codex', 'claude']),
     generatedBy: 'agent-bridge-join' }));
@@ -92,12 +92,19 @@ test('an Antigravity conversation is found by the join code in its trajectory', 
   await mkdir(conversations, { recursive: true });
   const target = randomUUID(), other = randomUUID();
   for (const id of [target, other]) await writeFile(join(conversations, id + '.db'), '');
-  const eager = { plannerConfig: { toolConfig: { runCommand: { autoCommandConfig: { autoExecutionPolicy: 'CASCADE_COMMANDS_AUTO_EXECUTION_EAGER' } } } } };
-  const rpc = async (method, body) => ({ trajectory: { cascadeId: body.cascadeId, metadata: { projectId: 'project-1' },
-    steps: body.cascadeId === target ? [{ type: 'CORTEX_STEP_TYPE_USER_INPUT', userInput: { userConfig: eager } },
-      { type: 'CORTEX_STEP_TYPE_RUN_COMMAND', runCommand: { commandLine: step.next } }] : [] } });
-  const done = await joinChat(w.bridge, { agent: 'gemini', code: step.code, home: w.home, rpc,
-    connection: { address: 'http://127.0.0.1:1', csrfToken: 'fixture' } });
+  const config = join(w.home, '.gemini', 'config');
+  await mkdir(config, { recursive: true });
+  await writeFile(join(config, 'config.json'), JSON.stringify({ userSettings: { autoExecutionPolicy: 'CASCADE_COMMANDS_AUTO_EXECUTION_EAGER' } }));
+  const logs = join(w.home, '.gemini', 'antigravity', 'brain', target, '.system_generated', 'logs');
+  await mkdir(logs, { recursive: true });
+  await writeFile(join(logs, 'transcript.jsonl'), JSON.stringify({ step_index: 0, type: 'PLANNER_RESPONSE', source: 'MODEL',
+    tool_calls: [{ name: 'run_command', args: { CommandLine: step.next } }] }) + '\n');
+  const sidecar = async (operation, payload) => {
+    assert.equal(operation, 'metadata');
+    assert.equal(payload.conversationId, target);
+    return { conversationId: target, projectId: 'project-1' };
+  };
+  const done = await joinChat(w.bridge, { agent: 'gemini', code: step.code, home: w.home, sidecar });
   assert.deepEqual(done.chat, { conversationId: target, projectId: 'project-1' });
   assert.equal(done.permissionClass, 'bypass');
   assert.deepEqual(done.registeredApps, ['codex', 'claude', 'gemini']);
@@ -119,11 +126,13 @@ test('an active Antigravity chat is found through its fresh WAL file when the .d
   }
   await writeFile(join(conversations, active + '.db-wal'), 'fresh');
   const queried = [];
-  const rpc = async (method, body) => { queried.push(body.cascadeId);
-    return { trajectory: { cascadeId: body.cascadeId, metadata: { projectId: 'project-2' },
-      steps: body.cascadeId === active ? [{ type: 'CORTEX_STEP_TYPE_RUN_COMMAND', runCommand: { commandLine: step.next } }] : [] } }; };
-  const done = await joinChat(w.bridge, { agent: 'gemini', code: step.code, home: w.home, rpc,
-    connection: { address: 'http://127.0.0.1:1', csrfToken: 'fixture' } });
+  const readTranscript = async (home, id) => {
+    assert.equal(home, w.home);
+    queried.push(id);
+    return { joinCodeObserved: id === active };
+  };
+  const sidecar = async (operation, { conversationId }) => ({ conversationId, projectId: 'project-2' });
+  const done = await joinChat(w.bridge, { agent: 'gemini', code: step.code, home: w.home, sidecar, readTranscript });
   assert.deepEqual(done.chat, { conversationId: active, projectId: 'project-2' });
   assert.deepEqual(queried, [active], 'only the recently active conversation is searched');
 });

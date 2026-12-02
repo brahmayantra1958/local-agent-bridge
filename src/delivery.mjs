@@ -22,6 +22,18 @@ function validTimestamp(value) { return typeof value === 'string' && Number.isFi
 // Transport, recipient acknowledgement and executor state are independent facts.
 // In particular an API response cannot prove that a model executor started.
 export function summarizeDelivery(receipts) {
+  // A reply to an external sender is stored for that program; nothing is sent.
+  if (receipts.some(row => row.state === 'stored-for-external')) {
+    const read = receipts.some(row => row.state === 'received');
+    const superseded = receipts.some(row => ['superseded', 'message-superseded'].includes(row.state));
+    const waiting = !read && !superseded;
+    return { transportState: 'stored-for-external', receiptState: read ? 'received' : 'unconfirmed',
+      executionState: 'not-applicable', state: superseded ? 'superseded' : read ? 'received' : 'stored-for-external',
+      requiresAttention: false,
+      waitingSince: waiting ? receipts.map(row => row.createdAt).filter(validTimestamp)
+        .sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null : null,
+      lastAttemptAt: null, nextAction: waiting ? 'external-sender-reads-reply' : 'none' };
+  }
   const attempt = receipts.filter(row => row.state === 'delivery-attempt')
     .sort((a, b) => (a.attemptNumber ?? 0) - (b.attemptNumber ?? 0)).at(-1);
   const current = attempt ? receipts.filter(row => row.attemptId === attempt.attemptId

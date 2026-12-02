@@ -4,8 +4,10 @@
 
 ## 사용자가 하는 일
 
-1. `Setup.cmd`를 더블클릭한다. 또는 에이전트에게 [AI_INSTALL.md](../AI_INSTALL.md)를 주고 "설치해 줘"라고 한다.
-2. 설치된 앱 중에서 연결할 앱을 고른다. 두 개 이상이어야 하고, 그냥 Enter를 누르면 감지된 앱을 모두 고른다.
+> 2026-11-19부터 `Setup.cmd`는 설치 창(GUI)을 띄운다. 창의 설계·보안 경계·API는 [INSTALLER-GUI-20261119.md](INSTALLER-GUI-20261119.md)가 정본이다. 아래 콘솔 흐름은 `Setup.cmd --console`과 AI 설치(`bootstrap.ps1 -NonInteractive`)로 그대로 남는다.
+
+1. `Setup.cmd`를 더블클릭한다(설치 창). 또는 에이전트에게 [AI_INSTALL.md](../AI_INSTALL.md)를 주고 "설치해 줘"라고 한다.
+2. 설치된 앱 중에서 연결할 앱을 고른다. 두 개 이상이어야 한다. 콘솔에서는 그냥 Enter를 누르면 감지된 앱을 모두 고른다.
 3. 앱마다 새 채팅을 열고 "에이전트 브리지에 이 채팅을 등록해줘"라고 말한다.
 4. 모두 등록했으면 아무 채팅에서 "브리지 연결 시험해줘"라고 말한다.
 
@@ -13,9 +15,9 @@
 
 | 파일 | 하는 일 |
 |---|---|
-| `Setup.cmd` | 더블클릭 진입점. UTF-8 콘솔로 바꾼 뒤 bootstrap을 실행하고 마지막에 멈춘다. ASCII만 쓴다. |
-| [installer/bootstrap.ps1](../installer/bootstrap.ps1) | x64 Windows를 확인한다. 고정 버전 Node(24.21.0)를 nodejs.org에서 받아 SHA-256을 대조하고, `runtime\`에 `node.exe`와 LICENSE만 푼다. 관리자 권한과 PATH 변경은 쓰지 않는다. 한 번 받은 압축 파일은 다시 대조해 재사용한다. ASCII만 쓴다. |
-| [installer/node-distribution.json](../installer/node-distribution.json) | 버전·파일·SHA-256. 값은 nodejs.org `SHASUMS256.txt`와 대조했고, `premiere-uxp-mcp` 설치기와 같은 버전이다. |
+| `Setup.cmd` | 더블클릭 진입점. `installer\`가 옆에 있는지 먼저 확인하고, UTF-8 콘솔로 바꾼 뒤 bootstrap을 실행한다. 인수가 없으면 설치 창이 뜨고(성공하면 조용히 닫힘, 실패하면 멈춰 오류를 보여 줌), `--console`은 콘솔 설치다. ASCII·CRLF만 쓴다. |
+| [installer/bootstrap.ps1](../installer/bootstrap.ps1) | x64 Windows를 확인한다. 고정 버전 Node(24.21.0)를 nodejs.org에서 받아 SHA-256을 대조하고, `runtime\`에 `node.exe`와 LICENSE만 푼다. 관리자 권한과 PATH 변경은 쓰지 않는다. 한 번 받은 압축 파일은 다시 대조해 재사용한다. `-NonInteractive`·`-Console`·`-Apps`·`-DryRun`·`-ReplaceSkills`·`-Help` 중 하나라도 있으면 콘솔 설치(`setup.mjs`), 없으면 설치 창(`installer/gui/server.mjs`)을 연다. ASCII만 쓴다. |
+| [installer/node-distribution.json](../installer/node-distribution.json) | 버전·파일·SHA-256. 값은 공식 nodejs.org `SHASUMS256.txt`와 대조해 고정했다. |
 | [installer/setup.mjs](../installer/setup.mjs) | 앱 감지 → 선택 → 스킬 렌더·설치 → 등록 파일 골격 → 설치 영수증(`.bridge/install-receipt.json`)과 다음 단계 안내. |
 | [installer/skills.mjs](../installer/skills.mjs) | 스킬 템플릿 렌더(연결한 앱별 블록, 경로·역할표)와 관리 목록 기반 설치. |
 | [installer/skill-template/agent-bridge/](../installer/skill-template/agent-bridge/SKILL.md) | 공개용 스킬. 개인 도구(ChatGPT Pro 상담, 이미지 스킬, orchestrator)에 의존하지 않는다. |
@@ -113,7 +115,7 @@
 ## 한계
 
 - **환경:** Windows x64 전용이다. 첫 실행에는 인터넷(nodejs.org)이 필요하다. `runtime\`에 Node 압축 파일을 미리 넣은 묶음이면 오프라인으로도 설치할 수 있다.
-- **같은 이름의 스킬:** 이 PC처럼 기존 개인 스킬(`USER-agent-connect-sessions-agent-bridge`)이 있는 곳에서 Setup을 실행하면 이름이 다른 `agent-bridge` 스킬이 하나 더 생긴다. 이 PC는 지금 방식(orchestrator 동기화)을 그대로 쓰면 된다.
+- **커스텀 브리지 스킬 공존:** 이미 `*-agent-bridge` 형태의 별도 브리지 스킬이 설치되어 있으면 Setup과 `repair`가 중복 `agent-bridge` 스킬을 추가하지 않는다.
 - **확인 코드 유효 시간:** Codex·Antigravity 등록은 확인 코드가 15분, 기록 검색 범위가 최근 30분이다. 그보다 늦으면 1단계부터 다시 한다.
 - **공개 배포 전 남은 일:** 이름과 배포 묶음(개인 기록·ID·경로 제외)은 아직 정하지 않았다. 라이선스는 2026-11-06 사용자 결정으로 0BSD를 적용했다([LICENSE](../LICENSE), `package.json`, README 라이선스 절).
 

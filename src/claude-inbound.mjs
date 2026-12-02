@@ -23,7 +23,9 @@ export function claudePermissionClass(mode) {
   return ['default', 'acceptEdits', 'dontAsk', 'auto'].includes(mode) ? 'prompting' : null;
 }
 
-/** Latest permission mode recorded on a user turn of this exact session (bounded tail read). */
+/** Latest permission mode recorded on a user turn of this exact session. Reads
+ * back from the end in growing windows (`maxBytes` is the first one) until a
+ * mode is found or the whole transcript was read: never a fixed cap. */
 export async function readClaudeRecipientMode(target, config = {}, { maxBytes = 2 * 1024 * 1024, find = findClaudeTranscript } = {}) {
   let location;
   try { location = await find(target, config); } catch { return null; }
@@ -31,19 +33,23 @@ export async function readClaudeRecipientMode(target, config = {}, { maxBytes = 
   let handle;
   try { handle = await open(location.path, 'r'); } catch { return null; }
   try {
-    const { size } = await handle.stat(), length = Math.min(size, maxBytes);
-    const buffer = Buffer.alloc(length);
-    const { bytesRead } = await handle.read(buffer, 0, length, size - length);
-    const lines = buffer.subarray(0, bytesRead).toString('utf8').split('\n');
-    if (size > length) lines.shift();
-    for (let index = lines.length - 1; index >= 0; index--) {
-      let row;
-      try { row = JSON.parse(lines[index]); } catch { continue; }
-      if (row?.type !== 'user' || !MODES.has(row.permissionMode)) continue;
-      if ((row.sessionId ?? row.session_id ?? target.sessionId) !== target.sessionId) continue;
-      return { mode: row.permissionMode, ...(typeof row.timestamp === 'string' ? { recordedAt: row.timestamp } : {}) };
+    const { size } = await handle.stat();
+    for (let window = Math.max(1, maxBytes); ; window *= 4) {
+      const length = Math.min(size, window);
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, size - length);
+      const lines = buffer.subarray(0, bytesRead).toString('utf8').split('\n');
+      if (size > length) lines.shift();
+      for (let index = lines.length - 1; index >= 0; index--) {
+        if (!lines[index].includes('"permissionMode"')) continue;
+        let row;
+        try { row = JSON.parse(lines[index]); } catch { continue; }
+        if (row?.type !== 'user' || !MODES.has(row.permissionMode)) continue;
+        if ((row.sessionId ?? row.session_id ?? target.sessionId) !== target.sessionId) continue;
+        return { mode: row.permissionMode, ...(typeof row.timestamp === 'string' ? { recordedAt: row.timestamp } : {}) };
+      }
+      if (length >= size) return null;
     }
-    return null;
   } catch { return null; } finally { await handle.close(); }
 }
 

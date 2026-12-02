@@ -16,9 +16,8 @@ test('Gemini cold recovery preserves the original envelope and a late uncertain 
   const config={home:root,agents:{codex:{threadId:randomUUID(),hostId:'local'},gemini:target}};
   const configBytes=JSON.stringify(config);
   await writeFile(join(root,'.bridge/config.json'),configBytes);
-  const outage=()=>Object.assign(new Error('PRIVATE native path'),{code:'ANTIGRAVITY_APP_NOT_RUNNING',
+  const outage=()=>Object.assign(new Error('PRIVATE native path'),{code:'ANTIGRAVITY_ENDPOINT_UNAVAILABLE',
     delivery:{submitted:false,phase:'preflight',retryable:false}});
-  const connection={exe:'installed-language-server.exe',address:'http://127.0.0.1:12345',csrfToken:'SECRET'};
   let awake=false,launches=0,wakes=0,clock=0,nativeSends=0,latePrompt;
   const transportCalls=[],nativeInputs=[];
   const history=()=>({status:'CASCADE_RUN_STATUS_IDLE',numTotalSteps:1+nativeInputs.length,trajectory:{
@@ -27,31 +26,34 @@ test('Gemini cold recovery preserves the original envelope and a late uncertain 
         userConfig:{plannerConfig:{planModel:'MODEL_PLACEHOLDER_M417'}}}},
       ...nativeInputs.map(content=>({type:'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',systemMessage:{agentMessage:{content}}}))
     ]}});
-  const rpc=async(method,body)=>{
-    assert.equal(method,'GetCascadeTrajectory');assert.equal(body.cascadeId,target.conversationId);return history();
+  const sidecar=async(operation,payload)=>{
+    if(!awake)throw outage();
+    if(operation==='ping')return {};
+    assert.equal(payload.conversationId,target.conversationId);
+    if(operation==='metadata')return {...target,status:'CASCADE_RUN_STATUS_IDLE'};
+    assert.equal(operation,'send');
+    assert.equal(payload.projectId,target.projectId);
+    nativeSends++;
+    if(nativeSends===2){latePrompt=payload.prompt;throw Object.assign(new Error('SECRET PRIVATE argv'),{killed:true});}
+    nativeInputs.push(payload.prompt);return {conversationId:target.conversationId,status:'accepted'};
   };
+  const readTranscript=async()=>history();
   const adapter=async(route,prompt,settings,message,options)=>{
     transportCalls.push({route:{...route},prompt,id:message.id});
     if(!awake)throw outage();
-    return sendAntigravity(route,prompt,settings,message,{...options,connection,rpc,
-      runAgentApi:async(exe,args)=>{
-        nativeSends++;assert.equal(exe,connection.exe);
-        assert.deepEqual(args.slice(0,3),['agentapi','send-message',target.conversationId]);
-        if(nativeSends===2){latePrompt=args[3];throw Object.assign(new Error('SECRET PRIVATE argv'),{killed:true});}
-        nativeInputs.push(args[3]);return {stdout:'accepted'};
-      }});
+    return sendAntigravity(route,prompt,settings,message,{...options,sidecar,readTranscript});
   };
   const bridge=createBridge({root,adapters:{gemini:adapter},inspectors:{gemini:(route,settings,message)=>
-    inspectAntigravity(route,settings,message,{connection,rpc})},wakers:{gemini:(route,settings,options)=>{
+    inspectAntigravity(route,settings,message,{sidecar,readTranscript})},wakers:{gemini:(route,settings,options)=>{
       wakes++;
       return wakeAntigravity(route,settings,{...options,now:()=>clock,wait:async ms=>{clock+=ms;},
-        discover:async()=>{if(!awake)throw outage();return connection;},isFile:async()=>true,
-        launchApplication:async()=>{launches++;awake=true;},readMetadata:async()=>({projectId:target.projectId}),rpc});
+        sidecar,sidecarEnabled:async()=>true,applicationRunning:async()=>false,isFile:async()=>true,
+        launchApplication:async()=>{launches++;awake=true;}});
     }}});
   const originalId=randomUUID();
   const delivered=await bridge.send({id:originalId,from:'codex',to:'gemini',body:'original task'},{maxAttempts:1});
   assert.equal(delivered.status.receiptState,'recipient-observed');
-  assert.equal(delivered.status.wake.method,'app-launch-and-rehydrate');
+  assert.equal(delivered.status.wake.method,'managed-sidecar');
   assert.equal(launches,1);assert.equal(wakes,1);assert.equal(nativeSends,1);
   assert.deepEqual(transportCalls[0],transportCalls[1]);
   const originalFile=join(root,'.bridge/messages',originalId+'.json'),originalBytes=await readFile(originalFile);

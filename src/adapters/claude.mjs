@@ -5,10 +5,11 @@ import { randomUUID, createHash } from 'node:crypto';
 import net from 'node:net';
 import { transportDiagnosticError, diagnosticTransportFailure } from '../transport-runtime.mjs';
 import { resolveClaudeSession, claudeResolutionEvidence } from '../claude-session.mjs';
-import { readClaudeDeliveryEvidence } from '../claude-observation.mjs';
+import { readClaudeDeliveryEvidence, claudePeerAddress, isBridgeSender } from '../claude-observation.mjs';
 import { inspectClaudeHost } from '../claude-host.mjs';
 import { sendClaudeDesktopUi, inspectClaudeUiReceipt } from '../claude-wake.mjs';
-import { predictClaudeInboundHold } from '../claude-inbound.mjs';
+import { predictClaudeInboundHold, readClaudeRecipientMode, claudePermissionClass } from '../claude-inbound.mjs';
+import { isExternalAddress, externalName, plainLabel } from '../external-address.mjs';
 export async function discoverClaude({home=homedir()}={}) {
   const dir=join(home,'.claude','sessions');const rows=[];
   let names;
@@ -17,11 +18,14 @@ export async function discoverClaude({home=homedir()}={}) {
   for(const name of names){if(!/^\d+\.json$/.test(name))continue;try{const data=JSON.parse(await readFile(join(dir,name),'utf8'));if(!Number.isSafeInteger(data.pid)||data.pid<=0||String(data.pid)!==name.slice(0,-5))continue;process.kill(data.pid,0);rows.push(data);}catch{}}
   return rows;
 }
-export function buildClaudeFrame({target,prompt,from,sourceSessionId,senderMode='prompting',id=randomUUID()}) {
+/** `label` names an external sender (ext:<name>); it is rendered as plain text. */
+export function buildClaudeFrame({target,prompt,from,sourceSessionId,senderMode='prompting',id=randomUUID(),label}) {
   if(!['bypass','prompting'].includes(senderMode))throw transportDiagnosticError('BRIDGE_SENDER_MODE_INVALID');
-  if(!['codex','claude','gemini'].includes(from))throw transportDiagnosticError('BRIDGE_SENDER_INVALID');
-  const address='bridge:agent-bridge-'+from;
-  const safeSession=sourceSessionId&&/^[A-Za-z0-9_-]{1,80}$/.test(sourceSessionId)?' from-session="'+sourceSessionId+'"':'';
+  if(!isBridgeSender(from))throw transportDiagnosticError('BRIDGE_SENDER_INVALID');
+  const address=claudePeerAddress(from),external=isExternalAddress(from);
+  // An external sender is a local program, not a chat: it has no from-session.
+  const safeSession=!external&&sourceSessionId&&/^[A-Za-z0-9_-]{1,80}$/.test(sourceSessionId)?' from-session="'+sourceSessionId+'"':'';
+  const fromName=external?(plainLabel(label)||externalName(from))+' (agent-bridge external)':'agent-bridge '+from;
   // Escape every closing-tag prefix accepted by Claude 2.1.308's canonicalizer.
   // A backslash immediately after the opening bracket is its stable escape form.
   const opens = '<\uFF1C\uFE64\u2329\u27E8\u3008\u2039\u02C2\u1438\u276C\u276E\u2770\u29FC\u226E\u227A\u22D6';
@@ -29,7 +33,7 @@ export function buildClaudeFrame({target,prompt,from,sourceSessionId,senderMode=
   const slashes = '/\uFF0F\u2215\u2044';
   const closingPrefix = new RegExp('[' + opens + '](?!\\\\)(?=[^A-Za-z0-9_\\-' + opens + closes + ']*[' + slashes + '])', 'gu');
   const body = prompt.replace(closingPrefix, '<\\');
-  const content='<cross-session-message from="'+address+'"'+safeSession+' from-name="agent-bridge '+from+'" from-mode="'+senderMode+'">\n'+body+'\n</cross-session-message>';
+  const content='<cross-session-message from="'+address+'"'+safeSession+' from-name="'+fromName+'" from-mode="'+senderMode+'">\n'+body+'\n</cross-session-message>';
   return {type:'user',session_id:target.sessionId,uuid:id,msg_id:id,from:address,priority:'now',message:{role:'user',content}};
 }
 export async function sendClaude(target,prompt,config,message,options={}) {
@@ -52,28 +56,47 @@ export async function sendClaude(target,prompt,config,message,options={}) {
   catch { throw transportDiagnosticError('CLAUDE_CREDENTIAL_INVALID'); }
   if (!key || typeof key!=='object' || !/^[a-f0-9]{32}$/.test(key.peerToken)) throw transportDiagnosticError('CLAUDE_CREDENTIAL_INVALID');
   if ((key.procStart ?? key.procStartFt) !== live.procStart) throw transportDiagnosticError('CLAUDE_CREDENTIAL_STALE');
-  const sender=config.agents?.[message.from];
+  // deliver() supplies an external sender's registration with its resolved class.
+  const external=isExternalAddress(message.from);
+  // To another Claude chat agents.claude is the recipient, so the sending chat comes
+  // from senderChat (deliver() always supplies it).
+  const sender=external?(config.externalSender?.address===message.from?config.externalSender:undefined):config.senderChat??config.agents?.[message.from];
   if(!sender)throw transportDiagnosticError('BRIDGE_SENDER_UNREGISTERED');
-  const frame=buildClaudeFrame({target:live,prompt,from:message.from,sourceSessionId:sender.threadId??sender.sessionId??sender.conversationId,senderMode:sender.permissionClass??'prompting',id:message.id});
-  // Desktop cannot show the approval dialog, so a predicted hold would be
-  // dropped at the dialog deadline. Keep the original message unsubmitted.
+  let senderMode=sender.permissionClass??'prompting',permissionAdjustment;
+  // Desktop cannot show the approval dialog, so a held message would be dropped
+  // at the dialog deadline. A permission-class difference never blocks delivery:
+  // the frame then asserts the recipient's class (like a match-recipient sender)
+  // and the prompt header states both real classes. Only the recipient's own
+  // crossSessionInbound hold/refuse setting, or an external program's registered
+  // class, keeps the message unsubmitted.
   if(options.holdGuard!==false){
-    const hold=await (options.predictHold??predictClaudeInboundHold)(live,config,sender.permissionClass??'prompting');
+    const predict=options.predictHold??predictClaudeInboundHold;
+    let hold=await predict(live,config,senderMode);
+    // A chat sender only: an external program keeps the class it was registered with.
+    if(!external&&hold?.predicted&&hold.reasonCode==='claude-desktop-hold-predicted'&&['bypass','prompting'].includes(hold.recipientClass)){
+      permissionAdjustment={reasonCode:'permission-class-matched',senderClass:senderMode,recipientClass:hold.recipientClass,frameMode:hold.recipientClass};
+      senderMode=hold.recipientClass;
+      hold=await predict(live,config,senderMode);
+    }
     if(hold?.predicted)return claudeHoldBlocked(live,resolution,hold);
   }
+  const frame=buildClaudeFrame({target:live,prompt,from:message.from,label:sender.label,
+    sourceSessionId:external?undefined:sender.threadId??sender.sessionId??sender.conversationId,
+    senderMode,id:message.id});
+  const adjusted=permissionAdjustment?{permissionAdjustment}:{};
   phase='connect';
   await new Promise((resolve,reject)=>{const socket=net.createConnection(live.messagingSocketPath);let settled=false;const timer=setTimeout(()=>finish(new Error('Claude pipe timeout; delivery uncertain')),timeoutMs);function finish(err){if(settled)return;settled=true;clearTimeout(timer);socket.destroy();if(err){err.delivery={submitted,phase,retryable:!submitted&&phase==='connect'&&['ECONNREFUSED','ENOENT','ETIMEDOUT'].includes(err.code)};reject(err);}else resolve();}socket.on('error',finish);socket.on('connect',()=>{submitted=true;phase='write';socket.end(JSON.stringify({type:'auth',token:key.peerToken})+'\n'+JSON.stringify(frame)+'\n',()=>finish());});});
   // A successful pipe write has no recipient acknowledgment. Observe once,
   // without polling or resending; observation failure must not erase the write.
   if(options.skipImmediateObservation===true)return {state:'transport-written',transport:'claude-peer-pipe',
-    sessionId:live.sessionId,runtimeResolution:claudeResolutionEvidence(resolution)};
+    sessionId:live.sessionId,runtimeResolution:claudeResolutionEvidence(resolution),...adjusted};
   let observation;
   const actualTarget={...target,sessionId:live.sessionId};
   try { observation=await (options.inspect??inspectClaudeTarget)(actualTarget,config,message,options); }
   catch { observation=unconfirmedClaude(actualTarget,'claude-observation-unavailable'); }
   observation={...observation,evidence:{...observation.evidence,runtimeResolution:claudeResolutionEvidence(resolution)}};
   return {state:'transport-written',transport:'claude-peer-pipe',sessionId:live.sessionId,
-    runtimeResolution:claudeResolutionEvidence(resolution),observation};
+    runtimeResolution:claudeResolutionEvidence(resolution),observation,...adjusted};
   } catch(error) {
     error.delivery??={submitted,phase,retryable:false};
     if(options.diagnoseAvailability!==false && !submitted && ['CLAUDE_SESSION_NOT_RUNNING','CLAUDE_SESSION_STORE_MISSING'].includes(error.code)
@@ -85,10 +108,23 @@ export async function sendClaude(target,prompt,config,message,options={}) {
   }
 }
 
+/** The recipient chat's current permission class (bypass | prompting | null),
+ * read from the same source as the hold prediction: the latest permission mode
+ * recorded in the live runtime session. A chat that is not running keeps its
+ * registered session's last recorded mode. Read-only; never throws. */
+export async function readClaudeRecipientClass(target,config={}) {
+  let sessionId=target?.sessionId;
+  try { sessionId=resolveClaudeSession(target,await discoverClaude({home:config.home??homedir()})).session.sessionId; }
+  catch { /* Not running or not discoverable: use the registered session. */ }
+  if(typeof sessionId!=='string'||!sessionId)return null;
+  try { return claudePermissionClass((await readClaudeRecipientMode({sessionId},config))?.mode); }
+  catch { return null; }
+}
+
 function claudeHoldBlocked(live,resolution,hold) {
   const nextAction=hold.outcome==='refused'
     ? 'The recipient refuses cross-session messages by setting. Nothing was sent; only the user can change crossSessionInbound.'
-    : 'Claude Desktop cannot show the approval dialog and drops held messages at its deadline. Nothing was sent. Register the sender\'s actual permission class, or the user may set crossSessionInbound to accept for the recipient; then resume this message ID.';
+    : 'Claude Desktop cannot show the approval dialog and drops held messages at its deadline. Nothing was sent. The recipient holds cross-session messages by its own crossSessionInbound setting; only the user can set it to accept for the recipient, then resume this message ID.';
   const runtimeResolution=claudeResolutionEvidence(resolution);
   return {state:'send-blocked',transport:'claude-peer-pipe',sessionId:live.sessionId,runtimeResolution,
     observation:{state:'send-blocked',transport:'claude-peer-pipe',sessionId:live.sessionId,transportState:'not-submitted',
@@ -136,7 +172,7 @@ export async function inspectClaude(target,config,message,options={}) {
 }
 
 async function inspectClaudeTarget(target,config,message,options={}) {
-  if(!safeId(target?.sessionId)||!safeId(message?.id)||!['codex','claude','gemini'].includes(message?.from)) {
+  if(!safeId(target?.sessionId)||!safeId(message?.id)||!isBridgeSender(message?.from)) {
     throw new Error('Invalid Claude delivery identity');
   }
   if(options.uiReceipt) {
@@ -147,7 +183,7 @@ async function inspectClaudeTarget(target,config,message,options={}) {
   try{data=await (options.readEvidence ? options.readEvidence(target,config,options)
     : readClaudeDeliveryEvidence(target,config,message,options));}
   catch{return unconfirmedClaude(target,'claude-observation-unavailable');}
-  const from='bridge:agent-bridge-'+message.from;
+  const from=claudePeerAddress(message.from);
   const records=data.transcript?.records??[];
   const received=records.find(row=>row.type==='user'&&row.uuid===message.id
     &&(row.sessionId??row.session_id)===target.sessionId

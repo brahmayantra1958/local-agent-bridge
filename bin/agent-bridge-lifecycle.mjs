@@ -24,8 +24,7 @@ try {
     const roots=validateLifecycleRoots(JSON.parse((await readFile(registryFile,'utf8')).replace(/^\uFEFF/,'')));
     let raw='';
     if(options['event-file'])raw=await readFile(options['event-file'],'utf8');
-    else for await(const chunk of process.stdin){raw+=chunk;if(Buffer.byteLength(raw)>65536)throw new Error('Hook payload exceeds limit');}
-    if(Buffer.byteLength(raw)>65536)throw new Error('Hook payload exceeds limit');
+    else for await(const chunk of process.stdin)raw+=chunk;
     const result=await handleClaudeLifecycle({event:JSON.parse(raw.replace(/^\uFEFF/,'')),roots});
     const report={...result,recordedAt:new Date().toISOString()};
     const reportDir=join(dirname(registryFile),'lifecycle-reports');

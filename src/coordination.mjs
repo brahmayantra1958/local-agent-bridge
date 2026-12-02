@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, link, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { assertId, MAX_BODY_BYTES } from './protocol.mjs';
+import { assertId } from './protocol.mjs';
 
 const terminalStatuses = new Set(['completed', 'failed', 'blocked']);
 const text = value => typeof value === 'string' && value.trim().length > 0;
@@ -42,7 +42,7 @@ function completionReport(input) {
   if (!Array.isArray(input.artifacts ?? []) || !(input.artifacts ?? []).every(text)) throw new Error('Artifacts must be paths or native references');
   const report = { contract: 'completion.v1', runId: validateRunId(input.runId), status: input.status,
     summary: input.summary, artifacts: input.artifacts ?? [], evidence: input.evidence ?? null };
-  if (Buffer.byteLength(JSON.stringify(report)) > MAX_BODY_BYTES) throw new Error('Completion report exceeds bridge body limit');
+  // No size limit: bridge.send hands a long report over as a file.
   return report;
 }
 
